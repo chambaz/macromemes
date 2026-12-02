@@ -15,14 +15,18 @@
 //! 7. system_program
 //! 8. token_program
 //! 9. associated_token_program
+//! 10. program_data     this program's ProgramData account: the admin must be its upgrade authority
 //!
 //! Only when a leg uses the isolated subaccount:
-//! 10. phoenix_program
-//! 11. phoenix_log_authority
-//! 12. phoenix_global_config
-//! 13. cross_trader     Phoenix trader PDA, subaccount 0 (must exist)
-//! 14. isolated_trader  writable: Phoenix trader PDA, subaccount 1
-//! 15.. global_trader_index accounts (count in params)
+//! 11. phoenix_program
+//! 12. phoenix_log_authority
+//! 13. phoenix_global_config
+//! 14. cross_trader     Phoenix trader PDA, subaccount 0 (must exist)
+//! 15. isolated_trader  writable: Phoenix trader PDA, subaccount 1
+//! 16.. global_trader_index accounts (count in params)
+//!
+//! Only the upgrade authority can initialize: otherwise anyone could claim a symbol (and an
+//! already-onboarded worldview PDA) before the team does.
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use phoenix_rise::ix;
@@ -70,6 +74,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         system_program,
         token_program,
         associated_token_program,
+        program_data,
         rest @ ..,
     ] = accounts
     else {
@@ -78,6 +83,9 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     validate_params(&params)?;
     if !admin.is_signer() {
         return Err(ProgramError::MissingRequiredSignature);
+    }
+    if !is_upgrade_authority(program_data, admin.key())? {
+        return Err(MacroMemesError::Unauthorized.into());
     }
     if system_program.key() != &pinocchio_system::ID
         || token_program.key() != &pinocchio_token::ID
@@ -277,4 +285,21 @@ fn register_isolated_subaccount(
         worldview_signer,
         &mut sync_scratch,
     )
+}
+
+/// BPF upgradeable loader, which owns each deployed program's ProgramData account.
+const UPGRADEABLE_LOADER: Pubkey = pinocchio_pubkey::pubkey!("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// True if `program_data` is this program's ProgramData account and `authority` its upgrade
+/// authority. Layout: u32 tag (3 = ProgramData), u64 slot, Option<Pubkey> authority.
+fn is_upgrade_authority(program_data: &AccountInfo, authority: &Pubkey) -> Result<bool, ProgramError> {
+    let expected = crate::state::find_program_address(&[&crate::ID], &UPGRADEABLE_LOADER).0;
+    if program_data.key() != &expected || !program_data.is_owned_by(&UPGRADEABLE_LOADER) {
+        return Err(MacroMemesError::InvalidAccount.into());
+    }
+    let data = program_data.try_borrow_data()?;
+    if data.len() < 45 || data[..4] != 3u32.to_le_bytes() {
+        return Err(MacroMemesError::InvalidAccount.into());
+    }
+    Ok(data[12] == 1 && &data[13..45] == authority)
 }

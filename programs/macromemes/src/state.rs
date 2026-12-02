@@ -45,6 +45,7 @@ pub struct Worldview {
     pub version: u8,
     pub bump: u8,
     pub mint_bump: u8,
+    /// Stops new mints. Redeem is never paused.
     pub paused: bool,
     pub symbol_len: u8,
     pub symbol: [u8; MAX_SYMBOL_LEN],

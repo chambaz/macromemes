@@ -4,6 +4,8 @@
 //! own closing costs and Phoenix's withdrawal fee. The remaining holders keep exactly their
 //! pro-rata share. If Phoenix would queue the withdrawal, the redeem fails instead.
 //!
+//! Redeem is never paused, and a leg with no position is skipped whatever its market status.
+//!
 //! Accounts:
 //! 0. user             signer, writable
 //! 1. worldview
@@ -27,7 +29,7 @@ use pinocchio_token::state::{Mint, TokenAccount};
 
 use crate::cpi::{
     Authority, Order, Vaults, ember_withdraw, market_order, phoenix_deposit, phoenix_withdraw,
-    withdraw_to_target_leverage,
+    transfer_collateral,
 };
 use crate::error::MacroMemesError;
 use crate::instructions::mint::positions;
@@ -65,10 +67,8 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     if !user.is_signer() {
         return Err(ProgramError::MissingRequiredSignature);
     }
+    // Redeem is never paused: holders can always exit.
     let worldview = Worldview::load(worldview_account)?;
-    if worldview.paused {
-        return Err(MacroMemesError::Paused.into());
-    }
     if share_mint.key() != &worldview.share_mint
         || vault_usdc.key() != &worldview.vault_usdc
         || vault_collateral.key() != &worldview.vault_collateral
@@ -86,9 +86,6 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         params.global_trader_index_count,
         params.active_trader_buffer_count,
     )?;
-    if venue.legs.iter().any(|leg| leg.market.status != MARKET_ACTIVE) {
-        return Err(MacroMemesError::MarketNotActive.into());
-    }
 
     let equity_before = venue.traders.equity(&venue.hawkeye)?;
     let before = positions(&venue, &worldview)?;
@@ -109,13 +106,22 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     // who stay; the last redeemer closes everything.
     for ((leg, position), accounts) in worldview.legs.iter().zip(&before).zip(&venue.legs) {
         let base = position.base_lots.unsigned_abs();
+        if base == 0 {
+            // Nothing to close: for example a leg Phoenix has settled. Its market's status
+            // does not matter, so a delisted leg cannot block exits.
+            continue;
+        }
         let lots = if params.shares == supply {
             base
         } else {
             (u128::from(base) * u128::from(params.shares) / u128::from(supply)) as u64
         };
         if lots == 0 {
-            continue;
+            // Otherwise the redeemer takes equity without paying to close any position.
+            return Err(MacroMemesError::RedeemTooSmall.into());
+        }
+        if accounts.market.status != MARKET_ACTIVE {
+            return Err(MacroMemesError::MarketNotActive.into());
         }
         let side = if position.base_lots > 0 {
             Side::Ask
@@ -136,16 +142,6 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
             accounts.orderbook,
             accounts.spline,
             &order,
-        )?;
-    }
-    if let Some(isolated) = venue.traders.isolated {
-        // The isolated leg shrank: return its collateral above target leverage to the cross account.
-        withdraw_to_target_leverage(
-            &venue.phoenix,
-            &authority,
-            venue.traders.cross,
-            isolated,
-            u64::from(worldview.leverage_bps),
         )?;
     }
 
@@ -169,6 +165,20 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         return Err(MacroMemesError::InvalidAmount.into());
     }
 
+    // The payout comes out of the cross account. Its share of the isolated equity may sit in the
+    // isolated account (and Phoenix counts no unrealized profit as withdrawable), so move any
+    // shortfall across first.
+    if let Some(isolated) = venue.traders.isolated {
+        let available = venue.hawkeye.margin(venue.traders.cross)?.withdrawable;
+        if payout > available {
+            let movable = venue.hawkeye.margin(isolated)?.withdrawable;
+            let amount = (payout - available).min(movable);
+            if amount > 0 {
+                transfer_collateral(&venue.phoenix, &authority, isolated, venue.traders.cross, amount)?;
+            }
+        }
+    }
+
     // Withdraw. A queued withdrawal delivers nothing now: fail rather than burn shares for it.
     let collateral_before = TokenAccount::from_account_info(vault_collateral)?.amount();
     phoenix_withdraw(
@@ -181,25 +191,28 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         payout,
     )?;
     let received = TokenAccount::from_account_info(vault_collateral)?.amount() - collateral_before;
-    if received != payout {
+    if received == 0 {
         return Err(MacroMemesError::WithdrawalQueued.into());
     }
-    // Any withdrawal fee Phoenix took from the account's collateral is the redeemer's to pay:
-    // put it back from the payout so the remaining holders are not charged.
+    // The redeemer pays Phoenix's withdrawal fee, whichever way Phoenix takes it: from the
+    // amount sent (received < payout) or from the account (equity fell by more than payout).
+    // A fee taken from the account is put back, so the remaining holders lose exactly `payout`.
     let equity_final = venue.traders.equity(&venue.hawkeye)?;
-    let fee = (i128::from(equity_after) - i128::from(equity_final) - i128::from(payout)).max(0) as u64;
-    let to_user = payout.checked_sub(fee).ok_or(MacroMemesError::InvalidAmount)?;
-    if fee > 0 {
+    let excess = (i128::from(equity_after) - i128::from(equity_final) - i128::from(payout)).max(0) as u64;
+    if excess > 0 {
         phoenix_deposit(
             &venue.phoenix,
             &authority,
             &vaults,
             venue.token_program,
             venue.traders.cross,
-            fee,
+            excess,
         )?;
     }
-    if to_user < params.min_usdc_out || to_user == 0 {
+    let to_user = received
+        .checked_sub(excess)
+        .ok_or(MacroMemesError::SlippageExceeded)?;
+    if to_user == 0 || to_user < params.min_usdc_out {
         return Err(MacroMemesError::SlippageExceeded.into());
     }
 

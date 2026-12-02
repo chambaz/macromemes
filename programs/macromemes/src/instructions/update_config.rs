@@ -1,5 +1,6 @@
-//! `update_config`: the admin pauses or unpauses, or changes the keeper, caps or slippage.
-//! The basket (legs, leverage) cannot change: holders bought into it.
+//! `update_config`: the admin pauses or unpauses minting, or changes the admin, keeper, caps or
+//! slippage. The basket (legs, leverage) cannot change: holders bought into it. Redeem cannot be
+//! paused.
 //!
 //! Accounts:
 //! 0. admin      signer
@@ -17,7 +18,9 @@ use crate::state::{MAX_SLIPPAGE_BPS, Worldview};
 /// Each field set to `Some` is updated.
 #[derive(BorshSerialize, BorshDeserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UpdateConfigParams {
+    /// Stops new mints. Redeem stays open.
     pub paused: Option<bool>,
+    pub admin: Option<Pubkey>,
     pub keeper: Option<Pubkey>,
     pub deposit_cap: Option<u64>,
     pub min_mint: Option<u64>,
@@ -42,6 +45,9 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     }
     if let Some(paused) = params.paused {
         worldview.paused = paused;
+    }
+    if let Some(admin) = params.admin {
+        worldview.admin = admin;
     }
     if let Some(keeper) = params.keeper {
         worldview.keeper = keeper;

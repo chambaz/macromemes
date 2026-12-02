@@ -3,12 +3,10 @@
 //! Each call is its own function so its scratch buffers get their own stack frame.
 
 use phoenix_rise::ix;
-use phoenix_rise::ix::discriminants::PhoenixInstruction;
 use phoenix_rise::ix::types::{OrderFlags, SelfTradeBehavior, Side};
 use pinocchio::ProgramResult;
 use pinocchio::account_info::AccountInfo;
-use pinocchio::cpi::slice_invoke_signed;
-use pinocchio::instruction::{AccountMeta, Instruction, Signer};
+use pinocchio::instruction::Signer;
 
 use crate::MAX_CPI_ACCOUNTS;
 
@@ -161,13 +159,14 @@ pub fn phoenix_withdraw(
     )
 }
 
-/// Moves collateral from the cross account to the isolated account.
+/// Moves collateral between the worldview's two trader accounts (either direction). Phoenix
+/// allows this while the source holds a position, up to the source's withdrawable collateral.
 #[inline(never)]
-pub fn transfer_to_isolated(
+pub fn transfer_collateral(
     phoenix: &Phoenix,
     authority: &Authority,
-    cross: &AccountInfo,
-    isolated: &AccountInfo,
+    from: &AccountInfo,
+    to: &AccountInfo,
     amount: u64,
 ) -> ProgramResult {
     let mut scratch = ix::cpi::CpiScratch::<
@@ -179,8 +178,8 @@ pub fn transfer_to_isolated(
         log_authority: phoenix.log_authority,
         global_config: phoenix.global_config,
         trader: authority.worldview,
-        src_trader_account: cross,
-        dst_trader_account: isolated,
+        src_trader_account: from,
+        dst_trader_account: to,
         perp_asset_map: phoenix.perp_asset_map,
         global_trader_index: phoenix.global_trader_index,
         active_trader_buffer: phoenix.active_trader_buffer,
@@ -190,59 +189,6 @@ pub fn transfer_to_isolated(
         ix::cpi::phoenix::TransferCollateralArgs { amount },
         authority.signer,
         &mut scratch,
-    )
-}
-
-/// Returns the isolated account's collateral above `target_leverage_bps` to the cross account.
-/// Phoenix has no typed CPI helper for this; it takes `TransferCollateral`'s accounts.
-#[inline(never)]
-pub fn withdraw_to_target_leverage(
-    phoenix: &Phoenix,
-    authority: &Authority,
-    cross: &AccountInfo,
-    isolated: &AccountInfo,
-    target_leverage_bps: u64,
-) -> ProgramResult {
-    const FIXED: usize = 7;
-    let mut infos: [&AccountInfo; MAX_CPI_ACCOUNTS] = [phoenix.program; MAX_CPI_ACCOUNTS];
-    let fixed = [
-        phoenix.program,
-        phoenix.log_authority,
-        phoenix.global_config,
-        authority.worldview,
-        isolated,
-        cross,
-        phoenix.perp_asset_map,
-    ];
-    let count = FIXED + phoenix.global_trader_index.len() + phoenix.active_trader_buffer.len();
-    if count > MAX_CPI_ACCOUNTS {
-        return Err(pinocchio::program_error::ProgramError::NotEnoughAccountKeys);
-    }
-    for (slot, account) in infos.iter_mut().zip(
-        fixed
-            .into_iter()
-            .chain(phoenix.global_trader_index)
-            .chain(phoenix.active_trader_buffer),
-    ) {
-        *slot = account;
-    }
-    let metas: [AccountMeta; MAX_CPI_ACCOUNTS] = core::array::from_fn(|i| match i {
-        3 => AccountMeta::readonly_signer(infos[i].key()),
-        4 | 5 => AccountMeta::writable(infos[i].key()),
-        i if i >= FIXED && i < count => AccountMeta::writable(infos[i].key()),
-        _ => AccountMeta::readonly(infos[i].key()),
-    });
-    let mut data = [0u8; 16];
-    data[..8].copy_from_slice(&PhoenixInstruction::WithdrawToTargetLeverage.discriminant());
-    data[8..].copy_from_slice(&target_leverage_bps.to_le_bytes());
-    slice_invoke_signed(
-        &Instruction {
-            program_id: phoenix.program.key(),
-            accounts: &metas[..count],
-            data: &data,
-        },
-        &infos[..count],
-        authority.signer,
     )
 }
 

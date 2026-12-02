@@ -64,6 +64,15 @@ pub struct Hawkeye<'a> {
     pub active_trader_buffer: &'a [AccountInfo],
 }
 
+/// A trader account's margin state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Margin {
+    pub equity: i64,
+    /// Collateral Phoenix lets the account withdraw or transfer now. Phoenix counts little or no
+    /// unrealized profit here (0% on GOLD, WTIOIL and EURUSD; 1% on TLT).
+    pub withdrawable: u64,
+}
+
 /// One leg's position, as Hawkeye reports it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Position {
@@ -93,15 +102,25 @@ impl<'a> Hawkeye<'a> {
         Ok(())
     }
 
-    /// Equity of one trader account: collateral + unrealized PnL + unsettled funding.
-    /// Never the "effective" or "discounted" fields, which apply risk haircuts.
-    pub fn equity(&self, trader: &AccountInfo) -> Result<i64, ProgramError> {
+    /// One trader account's equity and what Phoenix would let it withdraw or transfer now.
+    pub fn margin(&self, trader: &AccountInfo) -> Result<Margin, ProgramError> {
         let view: ViewMarginReturn =
             self.call(HawkeyeInstruction::ViewMargin, &[], &[trader], "view_margin")?;
-        view.collateral_quote_lots
+        // Equity = collateral + unrealized PnL + unsettled funding. Never the "effective" or
+        // "discounted" fields, which apply risk haircuts.
+        let equity = view
+            .collateral_quote_lots
             .checked_add(view.unrealized_pnl_quote_lots)
             .and_then(|v| v.checked_add(view.unsettled_funding_quote_lots))
-            .ok_or_else(|| MacroMemesError::MathOverflow.into())
+            .ok_or(MacroMemesError::MathOverflow)?;
+        Ok(Margin {
+            equity,
+            withdrawable: view.withdrawable_collateral_quote_lots,
+        })
+    }
+
+    pub fn equity(&self, trader: &AccountInfo) -> Result<i64, ProgramError> {
+        Ok(self.margin(trader)?.equity)
     }
 
     pub fn position(&self, trader: &AccountInfo, asset_id: u32) -> Result<Position, ProgramError> {

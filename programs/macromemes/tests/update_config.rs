@@ -7,8 +7,6 @@ use macromemes::instructions::update_config::UpdateConfigParams;
 use macromemes::state::{CROSS_SUBACCOUNT, Worldview};
 
 const SYMBOL: &str = "HAWK";
-const MARKETS: [&str; 2] = ["BTC", "ETH"];
-const USDC: u64 = 1_000_000;
 
 fn setup_hawk() -> phoenix_rise_litesvm_test::SdkLocalnetContext {
     let mut context = setup();
@@ -36,6 +34,7 @@ fn admin_updates_config() {
         min_mint: Some(7),
         max_slippage_bps: Some(50),
         paused: None,
+        admin: None,
     };
     context.send_instructions(
         vec![update_config_ix(SYMBOL, admin, params)],
@@ -94,38 +93,35 @@ fn rejects_invalid_slippage() {
 }
 
 #[test]
-fn pause_stops_mint_and_redeem_until_unpaused() {
+fn admin_can_hand_over_to_a_new_admin() {
     let mut context = setup_hawk();
     let admin = context.signer_pubkey("payer");
-    let user = minter(&mut context, "taker0", SYMBOL, 1_000 * USDC);
-    let ix = mint_ix(&context, SYMBOL, MARKETS, false, &user, 100 * USDC, 1);
-    context.send_instructions(with_compute_budget(ix), &user.name, "mint");
-    let shares = token_balance(&context, &ata(&user.pubkey, &mint_key(SYMBOL)));
-
-    let pause = |paused| {
-        update_config_ix(
-            SYMBOL,
-            admin,
-            UpdateConfigParams {
-                paused: Some(paused),
-                ..Default::default()
-            },
-        )
+    let successor = context.add_signer("successor", 1_000_000_000);
+    let handover = UpdateConfigParams {
+        admin: Some(successor.to_bytes()),
+        ..Default::default()
     };
-    context.send_instructions(vec![pause(true)], "payer", "pause");
-    pass_deposit_cooldown(&mut context);
-    let ix = mint_ix(&context, SYMBOL, MARKETS, false, &user, 100 * USDC, 1);
-    assert_eq!(
-        expect_custom_error(&mut context, with_compute_budget(ix), &user.name),
-        MacroMemesError::Paused as u32
+    context.send_instructions(
+        vec![update_config_ix(SYMBOL, admin, handover)],
+        "payer",
+        "handover",
     );
-    let ix = redeem_ix(&context, SYMBOL, MARKETS, false, &user, shares, 1);
-    assert_eq!(
-        expect_custom_error(&mut context, with_compute_budget(ix), &user.name),
-        MacroMemesError::Paused as u32
-    );
+    assert_eq!(stored(&context).admin, successor.to_bytes());
 
-    context.send_instructions(vec![pause(false)], "payer", "unpause");
-    let ix = redeem_ix(&context, SYMBOL, MARKETS, false, &user, shares, 1);
-    context.send_instructions(with_compute_budget(ix), &user.name, "redeem");
+    // The old admin is now locked out; the new one is not.
+    let pause = UpdateConfigParams {
+        paused: Some(true),
+        ..Default::default()
+    };
+    let ix = update_config_ix(SYMBOL, admin, pause);
+    assert_eq!(
+        expect_custom_error(&mut context, vec![ix], "payer"),
+        MacroMemesError::Unauthorized as u32
+    );
+    context.send_instructions(
+        vec![update_config_ix(SYMBOL, successor, pause)],
+        "successor",
+        "pause",
+    );
+    assert!(stored(&context).paused);
 }

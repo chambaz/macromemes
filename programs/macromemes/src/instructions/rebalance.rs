@@ -17,7 +17,7 @@ use pinocchio::instruction::Signer;
 use pinocchio::program_error::ProgramError;
 use pinocchio::{ProgramResult, seeds};
 
-use crate::cpi::{Authority, Order, market_order, transfer_to_isolated, withdraw_to_target_leverage};
+use crate::cpi::{Authority, Order, market_order, transfer_collateral};
 use crate::error::MacroMemesError;
 use crate::instructions::mint::positions;
 use crate::math::{limit_price_ticks, target_base_lots};
@@ -27,6 +27,9 @@ use crate::venue::Venue;
 
 /// A leg is traded back only when it is more than 10% away from its target size.
 pub const REBALANCE_BAND_BPS: u64 = 1_000;
+/// Rebalance trades accept at most this slippage from the index, whatever users are allowed:
+/// the keeper chooses when to trade, so it gets a tighter limit.
+pub const REBALANCE_MAX_SLIPPAGE_BPS: u16 = 50;
 
 #[derive(BorshSerialize, BorshDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RebalanceParams {
@@ -67,28 +70,25 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         return Err(MacroMemesError::WorldviewInsolvent.into());
     }
     let equity = equity as u64;
+    let isolated_leg = worldview
+        .legs
+        .iter()
+        .find(|leg| leg.subaccount == ISOLATED_SUBACCOUNT);
 
     // Top up the isolated account first, so it has margin for any added size.
-    if let (Some(isolated), Some(leg)) = (
-        venue.traders.isolated,
-        worldview
-            .legs
-            .iter()
-            .find(|leg| leg.subaccount == ISOLATED_SUBACCOUNT),
-    ) {
-        let target = u128::from(equity) * u128::from(leg.weight_bps.unsigned_abs()) / BPS as u128;
-        let current = venue.hawkeye.equity(isolated)?.max(0) as u128;
+    if let (Some(isolated), Some(leg)) = (venue.traders.isolated, isolated_leg) {
+        let target = isolated_target(equity, leg.weight_bps);
+        let current = venue.hawkeye.equity(isolated)?.max(0) as u64;
         if target > current {
-            transfer_to_isolated(
-                &venue.phoenix,
-                &authority,
-                venue.traders.cross,
-                isolated,
-                (target - current) as u64,
-            )?;
+            let movable = venue.hawkeye.margin(venue.traders.cross)?.withdrawable;
+            let amount = (target - current).min(movable);
+            if amount > 0 {
+                transfer_collateral(&venue.phoenix, &authority, venue.traders.cross, isolated, amount)?;
+            }
         }
     }
 
+    let slippage_bps = worldview.max_slippage_bps.min(REBALANCE_MAX_SLIPPAGE_BPS);
     let current = positions(&venue, &worldview)?;
     for ((leg, position), accounts) in worldview.legs.iter().zip(&current).zip(&venue.legs) {
         let prices = venue.hawkeye.prices(accounts.orderbook, accounts.spline)?;
@@ -101,14 +101,14 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         )?;
         let delta = i128::from(target) - i128::from(position.base_lots);
         let band = (target.unsigned_abs() as u128 * u128::from(REBALANCE_BAND_BPS) / BPS as u128) as i128;
-        if delta.abs() <= band || delta == 0 {
+        if delta == 0 || delta.abs() <= band {
             continue;
         }
         let side = if delta > 0 { Side::Bid } else { Side::Ask };
         let order = Order {
             side,
             base_lots: delta.unsigned_abs() as u64,
-            limit_ticks: limit_price_ticks(prices.index_ticks, worldview.max_slippage_bps, side)?,
+            limit_ticks: limit_price_ticks(prices.index_ticks, slippage_bps, side)?,
             // Shrinking a position toward its target is reduce-only; growing it is not.
             reduce_only: delta.signum() != i128::from(target).signum(),
         };
@@ -122,15 +122,24 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         )?;
     }
 
-    // Return any isolated collateral above target leverage to the cross account.
-    if let Some(isolated) = venue.traders.isolated {
-        withdraw_to_target_leverage(
-            &venue.phoenix,
-            &authority,
-            venue.traders.cross,
-            isolated,
-            u64::from(worldview.leverage_bps),
-        )?;
+    // Return isolated collateral above its target to the cross account. Phoenix lets only
+    // realized collateral move, so this is capped at the isolated account's withdrawable amount.
+    if let (Some(isolated), Some(leg)) = (venue.traders.isolated, isolated_leg) {
+        let equity = venue.traders.equity(&venue.hawkeye)?.max(0) as u64;
+        let target = isolated_target(equity, leg.weight_bps);
+        let margin = venue.hawkeye.margin(isolated)?;
+        let current = margin.equity.max(0) as u64;
+        if current > target {
+            let amount = (current - target).min(margin.withdrawable);
+            if amount > 0 {
+                transfer_collateral(&venue.phoenix, &authority, isolated, venue.traders.cross, amount)?;
+            }
+        }
     }
     Ok(())
+}
+
+/// The isolated account holds its leg's share of equity, so it runs at the worldview's leverage.
+fn isolated_target(equity: u64, weight_bps: i16) -> u64 {
+    (u128::from(equity) * u128::from(weight_bps.unsigned_abs()) / BPS as u128) as u64
 }

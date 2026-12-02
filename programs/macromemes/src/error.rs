@@ -26,6 +26,7 @@ pub enum MacroMemesError {
     SlippageExceeded = 6019,
     WithdrawalQueued = 6020,
     Unauthorized = 6021,
+    RedeemTooSmall = 6022,
 }
 
 impl From<MacroMemesError> for ProgramError {

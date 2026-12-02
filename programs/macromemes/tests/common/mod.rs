@@ -52,7 +52,107 @@ pub fn setup() -> SdkLocalnetContext {
     );
     context.execute_setup();
     context.svm.warp_to_slot(200);
+    // Mainnet's GOLD, WTIOIL and EURUSD count 0% of unrealized profit toward withdrawals
+    // (TLT 1%); the fixture counts 30%. Use the mainnet rule so tests see real exit limits.
+    for market in ["BTC", "ETH", "SOL"] {
+        set_upnl_for_withdrawals(&mut context, market, 0);
+    }
+    install_upgrade_authority(&mut context);
     context
+}
+
+/// BPF upgradeable loader, which owns a deployed program's ProgramData account.
+pub const UPGRADEABLE_LOADER: Pubkey = solana_pubkey::pubkey!("BPFLoaderUpgradeab1e11111111111111111111111");
+
+pub fn program_data_key() -> Pubkey {
+    Pubkey::find_program_address(&[program_id().as_ref()], &UPGRADEABLE_LOADER).0
+}
+
+/// LiteSVM loads our program as non-upgradeable, so write the ProgramData account that a real
+/// deploy creates, with the fixture "payer" as upgrade authority (it initializes worldviews).
+fn install_upgrade_authority(context: &mut SdkLocalnetContext) {
+    let authority = context.signer_pubkey("payer");
+    let mut data = Vec::with_capacity(45);
+    data.extend_from_slice(&3u32.to_le_bytes()); // UpgradeableLoaderState::ProgramData
+    data.extend_from_slice(&0u64.to_le_bytes()); // deployment slot
+    data.push(1); // Some(upgrade_authority)
+    data.extend_from_slice(authority.as_ref());
+    let account = solana_account::Account {
+        lamports: 1_000_000_000,
+        data,
+        owner: UPGRADEABLE_LOADER,
+        executable: false,
+        rent_epoch: 0,
+    };
+    context.svm.set_account(program_data_key(), account).unwrap();
+}
+
+/// Sets a market's "unrealized profit counted for withdrawals" risk factor.
+pub fn set_upnl_for_withdrawals(context: &mut SdkLocalnetContext, symbol: &str, value: u8) {
+    use phoenix_rise::accounts::perp_asset_map::{PerpAssetMap, RiskParams};
+    let key = parse_pubkey(&context.fixture.addresses.perp_asset_map).unwrap();
+    let mut account = context.svm.get_account(&key).unwrap();
+    let risk: RiskParams = {
+        let map = PerpAssetMap::try_from_account_bytes(&account.data).unwrap();
+        *map.find_by_symbol(symbol)
+            .unwrap()
+            .unwrap()
+            .metadata
+            .risk_params()
+    };
+    let needle = bytemuck::bytes_of(&risk).to_vec();
+    let at = account
+        .data
+        .windows(needle.len())
+        .position(|w| w == &needle[..])
+        .unwrap();
+    let field = core::mem::offset_of!(RiskParams, upnl_risk_factor_for_withdrawals);
+    let size = core::mem::size_of_val(&risk.upnl_risk_factor_for_withdrawals);
+    account.data[at + field..at + field + size].fill(0);
+    account.data[at + field] = value;
+    context.svm.set_account(key, account).unwrap();
+}
+
+/// Sets Phoenix's withdrawal fee (mainnet: 500_000 = 0.50 USDC; the fixture: 0).
+pub fn set_withdrawal_fee(context: &mut SdkLocalnetContext, fee: u64) {
+    use phoenix_rise::accounts::withdraw_queue::WithdrawQueueHeader;
+    let queue = parse_pubkey(&context.fixture.addresses.withdraw_queue).unwrap();
+    let mut account = context.svm.get_account(&queue).unwrap();
+    // Header layout ends with: withdrawal_fee, enqueueing_fee, reserved[5].
+    let offset = core::mem::size_of::<WithdrawQueueHeader>() - 8 * 7;
+    account.data[offset..offset + 8].copy_from_slice(&fee.to_le_bytes());
+    context.svm.set_account(queue, account).unwrap();
+}
+
+/// Moves a market and has the fixture maker quote around the new price, as real books do.
+pub fn move_price(context: &mut SdkLocalnetContext, market: &str, price_usd: f64) {
+    use phoenix_rise::ix::limit_order::{LimitOrderParams, create_place_limit_order_ix};
+    use phoenix_rise::ix::types::{SelfTradeBehavior, Side};
+    context.move_market_price_usd(market, price_usd);
+    let m = context.market(market);
+    let maker = context.actor("orderbookTrader");
+    let mid = m.price_usd_to_ticks(price_usd, 6);
+    let mut ixs = vec![];
+    for (side, price) in [(Side::Bid, mid - mid / 500), (Side::Ask, mid + mid / 500)] {
+        let params = LimitOrderParams::builder()
+            .trader(parse_pubkey(&maker.pubkey).unwrap())
+            .trader_account(parse_pubkey(&maker.trader_account).unwrap())
+            .perp_asset_map(parse_pubkey(&context.fixture.addresses.perp_asset_map).unwrap())
+            .orderbook(parse_pubkey(&m.orderbook).unwrap())
+            .spline_collection(parse_pubkey(&m.spline).unwrap())
+            .global_trader_index(parse_pubkeys(&context.fixture.addresses.global_trader_index))
+            .active_trader_buffer(parse_pubkeys(&context.fixture.addresses.active_trader_buffer))
+            .side(side)
+            .price_in_ticks(price)
+            .num_base_lots(5_000)
+            .self_trade_behavior(SelfTradeBehavior::CancelProvide)
+            .symbol(market)
+            .build()
+            .unwrap();
+        ixs.push(create_place_limit_order_ix(params).unwrap().into());
+    }
+    context.svm.expire_blockhash();
+    context.send_instructions(ixs, &maker.seed, "post-liquidity");
 }
 
 fn program_so() -> PathBuf {
@@ -159,6 +259,7 @@ pub fn initialize_ix(
         AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
         AccountMeta::new_readonly(SPL_TOKEN_PROGRAM_ID, false),
         AccountMeta::new_readonly(ASSOCIATED_TOKEN_PROGRAM_ID, false),
+        AccountMeta::new_readonly(program_data_key(), false),
     ];
     if params
         .legs

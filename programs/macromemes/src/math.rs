@@ -82,6 +82,10 @@ pub fn shares_to_mint(supply: u64, equity_before_post: i64, equity_after: i64) -
         return Err(MacroMemesError::WorldviewInsolvent);
     }
     let shares = u128::from(supply) * added as u128 / equity_before_post as u128;
+    if shares == 0 {
+        // Never take a deposit for nothing.
+        return Err(MacroMemesError::MintTooSmall);
+    }
     u64::try_from(shares).map_err(|_| MacroMemesError::MathOverflow)
 }
 
@@ -165,8 +169,9 @@ mod tests {
     fn later_mints_are_pro_rata_to_revalued_equity() {
         // 100 shares backed by 200 lots; adding 50 lots of equity mints 25 shares.
         assert_eq!(shares_to_mint(100, 200, 250).unwrap(), 25);
-        // Rounds down in favour of existing holders.
-        assert_eq!(shares_to_mint(100, 300, 301).unwrap(), 0);
+        // Rounds down in favour of existing holders, and never mints zero for a deposit.
+        assert_eq!(shares_to_mint(100, 300, 304).unwrap(), 1);
+        assert_eq!(shares_to_mint(100, 300, 301), Err(MacroMemesError::MintTooSmall));
         assert_eq!(shares_to_mint(100, 200, 200), Err(MacroMemesError::MintTooSmall));
         assert_eq!(
             shares_to_mint(100, 0, 50),

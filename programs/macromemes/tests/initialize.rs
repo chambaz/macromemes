@@ -219,3 +219,26 @@ fn initializes_even_if_someone_prefunded_the_addresses() {
     );
     assert_eq!(context.svm.get_account(&mint_key(SYMBOL)).unwrap().data[44], 6);
 }
+
+#[test]
+fn only_the_upgrade_authority_can_initialize() {
+    let mut context = setup();
+    let stranger = context.add_signer("stranger", 10_000_000_000);
+    let legs = [
+        leg(&context, "BTC", BTC, 8_000, CROSS_SUBACCOUNT),
+        leg(&context, "ETH", ETH, 2_000, CROSS_SUBACCOUNT),
+    ];
+    let ix = initialize_ix(&context, stranger, params(SYMBOL, stranger, legs));
+    assert_eq!(
+        expect_custom_error(&mut context, vec![ix], "stranger"),
+        MacroMemesError::Unauthorized as u32
+    );
+
+    // A fake ProgramData account is rejected too.
+    let mut ix = initialize_ix(&context, stranger, params(SYMBOL, stranger, legs));
+    ix.accounts[10].pubkey = worldview_key("FAKE");
+    assert_eq!(
+        expect_custom_error(&mut context, vec![ix], "stranger"),
+        MacroMemesError::InvalidAccount as u32
+    );
+}

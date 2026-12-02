@@ -2419,6 +2419,7 @@ dependencies = [
  "pinocchio-system",
  "pinocchio-token",
  "proc-macro-crate",
+ "solana-account 4.3.2",
  "solana-clock",
  "solana-compute-budget-interface",
  "solana-instruction",

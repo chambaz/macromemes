@@ -24,7 +24,7 @@ use pinocchio_token::instructions::{MintTo, Transfer};
 use pinocchio_token::state::Mint;
 
 use crate::cpi::{
-    Authority, Order, Vaults, ember_deposit, market_order, phoenix_deposit, transfer_to_isolated,
+    Authority, Order, Vaults, ember_deposit, market_order, phoenix_deposit, transfer_collateral,
 };
 use crate::error::MacroMemesError;
 use crate::math::{limit_price_ticks, mark_move_pnl, open_side, order_base_lots, shares_to_mint};
@@ -129,7 +129,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     ) {
         // The isolated account gets its leg's share of collateral, so it runs at the same leverage.
         let amount = u128::from(params.usdc_in) * u128::from(leg.weight_bps.unsigned_abs()) / BPS as u128;
-        transfer_to_isolated(
+        transfer_collateral(
             &venue.phoenix,
             &authority,
             venue.traders.cross,
