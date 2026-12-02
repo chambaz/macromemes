@@ -552,7 +552,7 @@ pub fn rebalance_ix(context: &SdkLocalnetContext, symbol: &str, keeper: Pubkey) 
     let (gti, atb) = index_counts(context);
     let mut accounts = vec![
         AccountMeta::new_readonly(keeper, true),
-        AccountMeta::new_readonly(worldview_key(symbol), false),
+        AccountMeta::new(worldview_key(symbol), false),
     ];
     accounts.extend(venue_metas(context, symbol));
     program_ix(
@@ -626,4 +626,10 @@ pub fn transfer_shares(
     };
     context.svm.expire_blockhash();
     context.send_instructions(vec![ix], &from.name, "transfer-shares");
+}
+
+/// The worldview account, decoded.
+pub fn worldview_state(context: &SdkLocalnetContext, symbol: &str) -> Worldview {
+    let data = context.account_data(&worldview_key(symbol));
+    <Worldview as borsh::BorshDeserialize>::deserialize(&mut &data[..]).expect("worldview account")
 }

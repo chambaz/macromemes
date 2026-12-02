@@ -6,7 +6,7 @@
 //!
 //! Accounts:
 //! 0. keeper     signer
-//! 1. worldview
+//! 1. worldview  writable: records the time of the rebalance
 //!
 //! Then the shared venue accounts (see `venue.rs`).
 
@@ -15,6 +15,8 @@ use phoenix_rise::ix::types::Side;
 use pinocchio::account_info::AccountInfo;
 use pinocchio::instruction::Signer;
 use pinocchio::program_error::ProgramError;
+use pinocchio::sysvars::Sysvar;
+use pinocchio::sysvars::clock::Clock;
 use pinocchio::{ProgramResult, seeds};
 
 use crate::collateral::{release_isolated, top_up_isolated};
@@ -43,7 +45,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     let [keeper, worldview_account, rest @ ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    let worldview = Worldview::load(worldview_account)?;
+    let mut worldview = Worldview::load(worldview_account)?;
     if !keeper.is_signer() || keeper.key() != &worldview.keeper {
         return Err(MacroMemesError::Unauthorized.into());
     }
@@ -73,7 +75,14 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     let equity = equity as u64;
 
     // Top up the isolated accounts first, so they have margin for any added size.
-    top_up_isolated(&venue, &authority, worldview.legs(), &margins, equity)?;
+    top_up_isolated(
+        &venue,
+        &authority,
+        worldview.legs(),
+        &margins,
+        equity,
+        REBALANCE_BAND_BPS,
+    )?;
 
     let slippage_bps = worldview.max_slippage_bps.min(REBALANCE_MAX_SLIPPAGE_BPS);
     let current = positions(&venue, &worldview)?;
@@ -118,5 +127,9 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         &margins,
         margins.equity.max(0) as u64,
         0,
-    )
+        REBALANCE_BAND_BPS,
+    )?;
+
+    worldview.last_rebalanced_at = Clock::get()?.unix_timestamp;
+    worldview.store(worldview_account)
 }

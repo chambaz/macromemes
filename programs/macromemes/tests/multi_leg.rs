@@ -254,3 +254,22 @@ fn rejects_a_missing_isolated_trader_account() {
         MacroMemesError::InvalidAccount as u32
     );
 }
+
+#[test]
+fn a_rebalance_with_nothing_drifted_makes_no_phoenix_call() {
+    let mut world = world();
+    let keeper = world.context.signer_pubkey("payer");
+    world.context.svm.expire_blockhash();
+    let ix = rebalance_ix(&world.context, SYMBOL, keeper);
+    let meta = world
+        .context
+        .send_instructions_with_metadata(with_compute_budget(ix), "payer", "rebalance");
+    let phoenix = format!("Program {} invoke [2]", *PHOENIX_PROGRAM_ID);
+    // Rounding after the mints leaves the isolated accounts a little off target, inside the band:
+    // the keeper's check sees no work, so it sends nothing.
+    assert!(
+        !meta.logs.iter().any(|line| *line == phoenix),
+        "{}",
+        meta.logs.join("\n")
+    );
+}

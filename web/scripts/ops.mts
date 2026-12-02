@@ -7,12 +7,14 @@
  *   pnpm ops table <SYMBOL> [--send]     create the worldview's address lookup table
  *   pnpm ops mint <SYMBOL> <USDC> [--send]
  *   pnpm ops redeem <SYMBOL> <SHARES|all> [--send]
- *   pnpm ops rebalance <SYMBOL> [--send] (the payer must be the keeper)
+ *   pnpm ops rebalance <SYMBOL> [--send] (signed by the keeper key)
+ *   pnpm ops keeper [--send]             rebalance every worldview whose legs or collateral drifted
  *   pnpm ops nav <SYMBOL>
  *
- * Environment: RPC_URL (default: public mainnet), KEYPAIR (default: ../.local/keys/payer.json).
+ * Environment: RPC_URL (default: public mainnet), KEYPAIR (default: ../.local/keys/payer.json),
+ * KEEPER_KEYPAIR (default: ../.local/keys/keeper.json), or KEEPER_SECRET (the keypair's JSON, for CI).
  *
- * The payer key becomes the worldview's admin and keeper. Mint and redeem send with a floor of 99%
+ * The payer key becomes the worldview's admin; the keeper key its keeper. Mint and redeem send with a floor of 99%
  * of what their simulation delivered. If a lookup table extend fails, rerun `table`: the new table's
  * rent stays with the old one until it is closed.
  */
@@ -49,7 +51,7 @@ import { LAUNCH } from "@/lib/basket"
 import { fetchMarketStats } from "@/lib/phoenix"
 import { associatedTokenAddress, programDataAddress } from "@/lib/program/addresses"
 import { navCodec, worldviewCodec } from "@/lib/program/codecs"
-import { ATOMS_PER_USDC, PROGRAM_ID, USDC_MINT } from "@/lib/program/constants"
+import { ATOMS_PER_USDC, PHOENIX_PROGRAM_ID, PROGRAM_ID, USDC_MINT } from "@/lib/program/constants"
 import { exchangeMarket, fetchExchange, type Exchange } from "@/lib/program/exchange"
 import {
   initializeInstruction,
@@ -66,6 +68,7 @@ import { findWorldview, LEVERAGE, MARKETS, WORLDVIEWS, type MarketSymbol, type W
 
 const RPC_URL = process.env.RPC_URL ?? "https://api.mainnet-beta.solana.com"
 const KEYPAIR = process.env.KEYPAIR ?? resolve(import.meta.dirname, "../../.local/keys/payer.json")
+const KEEPER_KEYPAIR = process.env.KEEPER_KEYPAIR ?? resolve(import.meta.dirname, "../../.local/keys/keeper.json")
 const DEPLOYMENT = resolve(import.meta.dirname, "../src/lib/program/deployment.json")
 /** Solana's packet limit for a serialized transaction. */
 const MAX_TRANSACTION_BYTES = 1232
@@ -80,6 +83,12 @@ const readDeployment = (): Deployment => JSON.parse(readFileSync(DEPLOYMENT, "ut
 
 async function payer(): Promise<KeyPairSigner> {
   return createKeyPairSignerFromBytes(Uint8Array.from(JSON.parse(readFileSync(KEYPAIR, "utf8"))))
+}
+
+/** Signs rebalances only. CI passes the key in KEEPER_SECRET rather than a file. */
+async function keeper(): Promise<KeyPairSigner> {
+  const secret = process.env.KEEPER_SECRET ?? readFileSync(KEEPER_KEYPAIR, "utf8")
+  return createKeyPairSignerFromBytes(Uint8Array.from(JSON.parse(secret)))
 }
 
 function worldviewArg(): Worldview {
@@ -114,7 +123,12 @@ async function run(
   signer: KeyPairSigner,
   instructions: Instruction[],
   tables: Record<Address, Address[]> = {},
-  options: { watch?: Address; sendInstructions?: (simulated: bigint) => Instruction[] } = {},
+  options: {
+    watch?: Address
+    sendInstructions?: (simulated: bigint) => Instruction[]
+    /** Decides from the simulation whether to send; by default, send whenever --send is given. */
+    worthSending?: (logs: readonly string[]) => boolean
+  } = {},
 ) {
   const build = async (units: number, body: Instruction[]) => {
     const { value: blockhash } = await rpc.getLatestBlockhash().send()
@@ -156,7 +170,7 @@ async function run(
   console.log(`${label}: simulation ok, ${units.toLocaleString()} compute units`)
   const watched = simulation.accounts[0]
   const simulatedBalance = watched ? getTokenDecoder().decode(getBase64Encoder().encode(watched.data[0])).amount : 0n
-  if (!send) return { simulation, simulatedBalance }
+  if (!send || (options.worthSending && !options.worthSending(simulation.logs ?? []))) return { simulation, simulatedBalance, sent: false }
   const body = options.sendInstructions ? options.sendInstructions(simulatedBalance) : instructions
   transaction = await build(Math.min(1_400_000, Math.ceil(units * 1.15) + 1_000), body)
   const rpcSubscriptions = createSolanaRpcSubscriptions(RPC_URL.replace(/^http/, "ws"))
@@ -164,7 +178,7 @@ async function run(
     commitment: "confirmed",
   })
   console.log(`${label}: confirmed https://solscan.io/tx/${getSignatureFromTransaction(transaction)}`)
-  return { simulation, simulatedBalance }
+  return { simulation, simulatedBalance, sent: true }
 }
 
 /** Token balance of an account, or 0 if it does not exist yet. */
@@ -236,7 +250,7 @@ async function init(worldview: Worldview) {
   }
   const signer = await payer()
   const ix = await initializeInstruction(exchange, signer, accounts, {
-    keeper: signer.address,
+    keeper: (await keeper()).address,
     leverageBps: LEVERAGE * 10_000,
     maxSlippageBps: LAUNCH.maxSlippage * 10_000,
     depositCap: BigInt(LAUNCH.depositCap * ATOMS_PER_USDC),
@@ -313,10 +327,34 @@ async function redeem(worldview: Worldview, amount: string) {
   console.log(`quote: ${usd(simulatedBalance - usdcBefore)} USDC; sends with a floor of ${usd(floor(simulatedBalance - usdcBefore))}`)
 }
 
+/** A rebalance does work only if it calls Phoenix (to trade or move collateral); Hawkeye reads are free. */
+const callsPhoenix = (logs: readonly string[]) => logs.some((line) => line === `Program ${PHOENIX_PROGRAM_ID} invoke [2]`)
+
 async function rebalance(worldview: Worldview) {
   const { exchange, accounts } = await context(worldview)
-  const signer = await payer()
+  const signer = await keeper()
   await run(`rebalance ${worldview.symbol}`, signer, [rebalanceInstruction(exchange, accounts, signer)], await lookupTables(worldview.symbol))
+}
+
+/** Checks every initialized worldview and rebalances those that drifted. Exits 1 if any check fails. */
+async function keeperRun() {
+  const signer = await keeper()
+  let failed = 0
+  for (const worldview of WORLDVIEWS) {
+    try {
+      const { exchange, accounts, initialized } = await context(worldview)
+      if (!initialized) continue
+      const ix = rebalanceInstruction(exchange, accounts, signer)
+      const { sent } = await run(`rebalance ${worldview.symbol}`, signer, [ix], await lookupTables(worldview.symbol), {
+        worthSending: callsPhoenix,
+      })
+      if (!sent) console.log(`${worldview.symbol}: within band, nothing sent`)
+    } catch (error) {
+      failed++
+      console.error(`${worldview.symbol}: ${error instanceof Error ? error.message : error}`)
+    }
+  }
+  if (failed > 0) throw new Error(`${failed} worldview(s) failed`)
 }
 
 async function nav(worldview: Worldview) {
@@ -341,6 +379,7 @@ const commands: Record<string, () => Promise<unknown>> = {
   mint: () => mint(worldviewArg(), Number(args[1])),
   redeem: () => redeem(worldviewArg(), args[1] ?? "all"),
   rebalance: () => rebalance(worldviewArg()),
+  keeper: keeperRun,
   nav: () => nav(worldviewArg()),
 }
 

@@ -125,6 +125,8 @@ export const worldviewCodec = getStructCodec([
   ["maxSlippageBps", getU16Codec()],
   ["depositCap", getU64Codec()],
   ["minMint", getU64Codec()],
+  /** Unix seconds of the last rebalance; 0 if never. */
+  ["lastRebalancedAt", getI64Codec()],
   ["legCount", getU8Codec()],
   ["legs", getArrayCodec(legCodec, { size: MAX_LEGS })],
 ])

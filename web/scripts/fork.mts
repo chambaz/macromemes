@@ -36,13 +36,14 @@ import {
 import { LiteSVM, FailedTransactionMetadata } from "litesvm"
 import { LAUNCH } from "@/lib/basket"
 import { associatedTokenAddress, programDataAddress } from "@/lib/program/addresses"
-import { navCodec } from "@/lib/program/codecs"
+import { navCodec, worldviewCodec } from "@/lib/program/codecs"
 import { ATOMS_PER_USDC, EMBER_PROGRAM_ID, HAWKEYE_PROGRAM_ID, PHOENIX_PROGRAM_ID, PROGRAM_ID, UPGRADEABLE_LOADER_ID, USDC_MINT } from "@/lib/program/constants"
 import { fetchExchange } from "@/lib/program/exchange"
 import {
   initializeInstruction,
   lookupTableAddresses,
   mintInstruction,
+  rebalanceInstruction,
   redeemInstruction,
   viewNavInstruction,
   worldviewAccounts,
@@ -216,6 +217,13 @@ await send(`mint ${usd(usdcIn)}`, [createShares, mintInstruction(exchange, accou
 const shares = balance(payerShares)
 console.log(`  minted ${usd(shares)} shares`)
 await nav()
+// Straight after a mint nothing has drifted: the keeper's check should find no Phoenix call.
+const rebalanced = await send("rebalance", [rebalanceInstruction(exchange, accounts, payer)])
+const phoenixCalls = rebalanced.logs().filter((line) => line === `Program ${PHOENIX_PROGRAM_ID} invoke [2]`).length
+const worldviewAccount = svm.getAccount(accounts.worldview)
+if (!worldviewAccount.exists) throw new Error("the worldview account is missing after initialize")
+const state = worldviewCodec.decode(worldviewAccount.data)
+console.log(`  Phoenix calls: ${phoenixCalls} (keeper would ${phoenixCalls ? "send" : "skip"}); last rebalanced at ${state.lastRebalancedAt}`)
 const before = balance(payerUsdc)
 await send("redeem all", [redeemInstruction(exchange, accounts, payer, payerShares, payerUsdc, shares, 1n)])
 console.log(`  received ${usd(balance(payerUsdc) - before)} for ${usd(usdcIn)} deposited`)

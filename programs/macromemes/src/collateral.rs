@@ -30,19 +30,25 @@ pub fn fund_isolated(venue: &Venue, authority: &Authority, legs: &[Leg], deposit
 }
 
 /// Moves collateral from the cross account so each isolated account holds at least its share of
-/// `equity`, as far as the cross account can move.
+/// `equity`, as far as the cross account can move. A shortfall within `band_bps` of the target is
+/// left alone (rebalance passes its band, so small drifts cost no transaction; redeem passes 0).
 pub fn top_up_isolated(
     venue: &Venue,
     authority: &Authority,
     legs: &[Leg],
     margins: &Margins,
     equity: u64,
+    band_bps: u64,
 ) -> ProgramResult {
     let mut movable = margins.cross.withdrawable;
     for (i, account) in venue.traders.isolated() {
         let target = isolated_target(equity, legs[i].weight_bps);
         let current = margins.isolated(i).equity.max(0) as u64;
-        let amount = target.saturating_sub(current).min(movable);
+        let shortfall = target.saturating_sub(current);
+        if shortfall <= within_band(target, band_bps) {
+            continue;
+        }
+        let amount = shortfall.min(movable);
         if amount > 0 {
             transfer_collateral(&venue.phoenix, authority, venue.traders.cross, account, amount)?;
             movable -= amount;
@@ -51,9 +57,10 @@ pub fn top_up_isolated(
     Ok(())
 }
 
-/// Returns each isolated account's collateral above its share of `equity` to the cross account.
-/// Then, if the cross account can still withdraw less than `cross_needs`, draws the shortfall from
-/// the isolated accounts, as far as they can move.
+/// Returns each isolated account's collateral above its share of `equity` to the cross account;
+/// an excess within `band_bps` of the target is left alone. Then, if the cross account can still
+/// withdraw less than `cross_needs`, draws the shortfall from the isolated accounts, as far as they
+/// can move.
 pub fn release_isolated(
     venue: &Venue,
     authority: &Authority,
@@ -61,13 +68,17 @@ pub fn release_isolated(
     margins: &Margins,
     equity: u64,
     cross_needs: u64,
+    band_bps: u64,
 ) -> ProgramResult {
     // What each isolated account can still move after returning its excess.
     let mut spare = [0u64; MAX_LEGS];
     for (i, account) in venue.traders.isolated() {
         let margin = margins.isolated(i);
-        let excess =
-            (margin.equity.max(0) as u64).saturating_sub(isolated_target(equity, legs[i].weight_bps));
+        let target = isolated_target(equity, legs[i].weight_bps);
+        let mut excess = (margin.equity.max(0) as u64).saturating_sub(target);
+        if excess <= within_band(target, band_bps) {
+            excess = 0;
+        }
         let amount = excess.min(margin.withdrawable);
         if amount > 0 {
             transfer_collateral(&venue.phoenix, authority, account, venue.traders.cross, amount)?;
@@ -90,4 +101,9 @@ pub fn release_isolated(
         }
     }
     Ok(())
+}
+
+/// The part of `target` that counts as close enough: `band_bps` of it.
+fn within_band(target: u64, band_bps: u64) -> u64 {
+    (u128::from(target) * u128::from(band_bps) / BPS as u128) as u64
 }

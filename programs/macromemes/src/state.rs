@@ -80,6 +80,8 @@ pub struct Worldview {
     pub deposit_cap: u64,
     /// Smallest mint, in USDC atoms.
     pub min_mint: u64,
+    /// Unix time of the last rebalance, or 0 if never. Apps show it as the keeper's last run.
+    pub last_rebalanced_at: i64,
     pub leg_count: u8,
     /// The first `leg_count` slots are the legs; the rest are `Leg::EMPTY`.
     legs: [Leg; MAX_LEGS],
@@ -97,6 +99,7 @@ impl Worldview {
         + 32 * 5
         + 2
         + 2
+        + 8
         + 8
         + 8
         + 1
@@ -139,6 +142,7 @@ impl Worldview {
             max_slippage_bps,
             deposit_cap,
             min_mint,
+            last_rebalanced_at: 0,
             leg_count: legs.len() as u8,
             legs: slots,
         }

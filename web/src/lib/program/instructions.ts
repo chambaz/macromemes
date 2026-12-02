@@ -203,7 +203,8 @@ export function redeemInstruction(
 export function rebalanceInstruction(exchange: Exchange, accounts: WorldviewAccounts, keeper: TransactionSigner): Instruction {
   return instruction(TAG.rebalance, indexParamsCodec, indexCounts(exchange), [
     signer(keeper, false),
-    readonly(accounts.worldview),
+    // Rebalance records its time in the worldview account.
+    writable(accounts.worldview),
     ...venueAccounts(exchange, accounts),
   ])
 }

@@ -41,11 +41,21 @@ fn targets(context: &SdkLocalnetContext, nav: &NavView, sign: i64) -> [i64; 2] {
 }
 
 fn rebalance(context: &mut SdkLocalnetContext) {
+    assert_eq!(
+        worldview_state(context, SYMBOL).last_rebalanced_at,
+        0,
+        "never rebalanced before"
+    );
+    // The fixture clock starts at time 0; set a real time so the recorded value means something.
+    let mut clock: solana_clock::Clock = context.svm.get_sysvar();
+    clock.unix_timestamp = 1_796_000_000;
+    context.svm.set_sysvar(&clock);
     let keeper = context.signer_pubkey("payer");
     context.svm.expire_blockhash();
     let ix = rebalance_ix(context, SYMBOL, keeper);
     let meta = context.send_instructions_with_metadata(with_compute_budget(ix), "payer", "rebalance");
     eprintln!("rebalance compute units: {}", meta.compute_units_consumed);
+    assert_eq!(worldview_state(context, SYMBOL).last_rebalanced_at, 1_796_000_000);
 }
 
 fn assert_at_targets(after: &NavView, expected: [i64; 2]) {

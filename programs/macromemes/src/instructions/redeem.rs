@@ -165,6 +165,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         &margins_after,
         remaining,
         payout,
+        0,
     )?;
 
     // Withdraw. A queued withdrawal delivers nothing now: fail rather than burn shares for it.
@@ -204,7 +205,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         .ok_or(MacroMemesError::SlippageExceeded)?;
     // An isolated leg that lost now holds less than its share: top it up from the cross account.
     // (Redepositing `excess` only adds to the cross account, so the snapshot stays conservative.)
-    top_up_isolated(&venue, &authority, worldview.legs(), &margins_final, remaining)?;
+    top_up_isolated(&venue, &authority, worldview.legs(), &margins_final, remaining, 0)?;
     if to_user == 0 || to_user < params.min_usdc_out {
         return Err(MacroMemesError::SlippageExceeded.into());
     }
