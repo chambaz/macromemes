@@ -1,5 +1,5 @@
 import Link from "next/link"
-import { DayMove, MarketActivity } from "@/components/live-stats"
+import { DayMove } from "@/components/live-stats"
 import { Signed } from "@/components/signed"
 import { Sparkline } from "@/components/sparkline"
 import { fundingPerWeek } from "@/lib/basket"
@@ -98,7 +98,7 @@ function TokenSide({
         <p className="mt-1 text-base text-muted-foreground sm:text-sm">{basketSummary(worldview.legs).join(" · ")}</p>
       </div>
       <div className="mt-auto flex items-end gap-6">
-        <dl className="grid flex-1 grid-cols-3 gap-4 text-sm sm:grid-cols-5">
+        <dl className="grid flex-1 grid-cols-3 gap-4 text-sm">
           <Stat label="24h">
             <DayMove legs={worldview.legs} />
           </Stat>
@@ -107,12 +107,6 @@ function TokenSide({
           </Stat>
           <Stat label="30 days">
             <Signed value={daily && change(daily.points, 30)} />
-          </Stat>
-          <Stat label="Perp OI" title="Open interest across the Phoenix perps the basket trades">
-            <MarketActivity legs={worldview.legs} metric="openInterest" />
-          </Stat>
-          <Stat label="Perp vol" title="24h volume across the Phoenix perps the basket trades">
-            <MarketActivity legs={worldview.legs} metric="dayVolume" />
           </Stat>
         </dl>
         {recent && recent.length > 1 && (
@@ -126,9 +120,9 @@ function TokenSide({
   )
 }
 
-function Stat({ label, title, children }: { label: string; title?: string; children: React.ReactNode }) {
+function Stat({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div title={title}>
+    <div>
       <dt className="whitespace-nowrap text-muted-foreground">{label}</dt>
       <dd className="mt-1 text-base">{children}</dd>
     </div>
