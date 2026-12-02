@@ -7,6 +7,7 @@
 pub mod accounts;
 pub mod error;
 pub mod instructions;
+pub mod math;
 pub mod phoenix;
 pub mod state;
 

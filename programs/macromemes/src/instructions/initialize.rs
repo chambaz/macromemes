@@ -8,16 +8,21 @@
 //! 0. admin            signer, writable: pays rent, becomes the worldview admin
 //! 1. worldview        writable: PDA ["worldview", symbol]
 //! 2. share_mint       writable: PDA ["mint", worldview]
-//! 3. system_program
-//! 4. token_program
+//! 3. usdc_mint
+//! 4. collateral_mint  Phoenix collateral (Ember canonical) mint
+//! 5. vault_usdc       writable: worldview's USDC associated token account
+//! 6. vault_collateral writable: worldview's collateral associated token account
+//! 7. system_program
+//! 8. token_program
+//! 9. associated_token_program
 //!
 //! Only when a leg uses the isolated subaccount:
-//! 5. phoenix_program
-//! 6. phoenix_log_authority
-//! 7. phoenix_global_config
-//! 8. cross_trader     Phoenix trader PDA, subaccount 0 (must exist)
-//! 9. isolated_trader  writable: Phoenix trader PDA, subaccount 1
-//! 10.. global_trader_index accounts (count in params)
+//! 10. phoenix_program
+//! 11. phoenix_log_authority
+//! 12. phoenix_global_config
+//! 13. cross_trader     Phoenix trader PDA, subaccount 0 (must exist)
+//! 14. isolated_trader  writable: Phoenix trader PDA, subaccount 1
+//! 15.. global_trader_index accounts (count in params)
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use phoenix_rise::ix;
@@ -29,12 +34,12 @@ use pinocchio::{ProgramResult, seeds};
 use pinocchio_token::instructions::InitializeMint2;
 use pinocchio_token::state::Mint;
 
-use crate::accounts::create_pda_account;
+use crate::accounts::{create_associated_token_account, create_pda_account};
 use crate::error::MacroMemesError;
 use crate::state::{
-    BPS, CROSS_SUBACCOUNT, ISOLATED_SUBACCOUNT, LEG_COUNT, Leg, MAX_LEVERAGE_BPS, MAX_SLIPPAGE_BPS,
-    MAX_SYMBOL_LEN, MINT_SEED, SHARE_DECIMALS, WORLDVIEW_SEED, Worldview, mint_address,
-    phoenix_trader_address, worldview_address,
+    ASSOCIATED_TOKEN_PROGRAM_ID, BPS, CROSS_SUBACCOUNT, ISOLATED_SUBACCOUNT, LEG_COUNT, Leg,
+    MAX_LEVERAGE_BPS, MAX_SLIPPAGE_BPS, MAX_SYMBOL_LEN, MINT_SEED, SHARE_DECIMALS, WORLDVIEW_SEED, Worldview,
+    associated_token_address, mint_address, phoenix_trader_address, worldview_address,
 };
 
 /// Mint and redeem check each leg's order book against its `asset_id`, so a wrong pairing fails
@@ -58,8 +63,13 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         admin,
         worldview,
         share_mint,
+        usdc_mint,
+        collateral_mint,
+        vault_usdc,
+        vault_collateral,
         system_program,
         token_program,
+        associated_token_program,
         rest @ ..,
     ] = accounts
     else {
@@ -69,12 +79,19 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     if !admin.is_signer() {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    if system_program.key() != &pinocchio_system::ID || token_program.key() != &pinocchio_token::ID {
+    if system_program.key() != &pinocchio_system::ID
+        || token_program.key() != &pinocchio_token::ID
+        || associated_token_program.key() != &ASSOCIATED_TOKEN_PROGRAM_ID
+    {
         return Err(MacroMemesError::InvalidProgram.into());
     }
     let (worldview_key, bump) = worldview_address(&params.symbol);
     let (mint_key, mint_bump) = mint_address(&worldview_key);
-    if worldview.key() != &worldview_key || share_mint.key() != &mint_key {
+    if worldview.key() != &worldview_key
+        || share_mint.key() != &mint_key
+        || vault_usdc.key() != &associated_token_address(&worldview_key, usdc_mint.key())
+        || vault_collateral.key() != &associated_token_address(&worldview_key, collateral_mint.key())
+    {
         return Err(MacroMemesError::InvalidAccount.into());
     }
 
@@ -99,6 +116,17 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         freeze_authority: None,
     }
     .invoke()?;
+    for (vault, mint) in [(vault_usdc, usdc_mint), (vault_collateral, collateral_mint)] {
+        create_associated_token_account(
+            admin,
+            vault,
+            worldview,
+            mint,
+            system_program,
+            token_program,
+            associated_token_program,
+        )?;
+    }
 
     Worldview::new(
         &params.symbol,
@@ -107,6 +135,8 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         *admin.key(),
         params.keeper,
         mint_key,
+        *vault_usdc.key(),
+        *vault_collateral.key(),
         params.leverage_bps,
         params.max_slippage_bps,
         params.deposit_cap,

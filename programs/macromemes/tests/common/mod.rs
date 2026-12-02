@@ -12,8 +12,8 @@ use macromemes::state::{
 };
 use phoenix_rise::ix::HAWKEYE_PROGRAM_ID;
 use phoenix_rise::ix::constants::{
-    PHOENIX_GLOBAL_CONFIGURATION, PHOENIX_LOG_AUTHORITY, PHOENIX_PROGRAM_ID, SPL_TOKEN_PROGRAM_ID,
-    SYSTEM_PROGRAM_ID,
+    ASSOCIATED_TOKEN_PROGRAM_ID, PHOENIX_GLOBAL_CONFIGURATION, PHOENIX_LOG_AUTHORITY, PHOENIX_PROGRAM_ID,
+    SPL_TOKEN_PROGRAM_ID, SYSTEM_PROGRAM_ID,
 };
 use phoenix_rise::ix::register_trader::{RegisterTraderParams, create_register_trader_ix};
 use phoenix_rise_litesvm_test::{
@@ -69,6 +69,21 @@ pub fn worldview_key(symbol: &str) -> Pubkey {
 
 pub fn mint_key(symbol: &str) -> Pubkey {
     key(mint_address(&worldview_address(symbol.as_bytes()).0).0)
+}
+
+pub fn ata(owner: &Pubkey, mint: &Pubkey) -> Pubkey {
+    key(macromemes::state::associated_token_address(
+        &owner.to_bytes(),
+        &mint.to_bytes(),
+    ))
+}
+
+pub fn vault_usdc_key(context: &SdkLocalnetContext, symbol: &str) -> Pubkey {
+    ata(&worldview_key(symbol), &context.fake_usdc_mint())
+}
+
+pub fn vault_collateral_key(context: &SdkLocalnetContext, symbol: &str) -> Pubkey {
+    ata(&worldview_key(symbol), &context.phoenix_collateral_mint())
 }
 
 pub fn trader_key(symbol: &str, subaccount: u8) -> Pubkey {
@@ -137,8 +152,13 @@ pub fn initialize_ix(
         AccountMeta::new(admin, true),
         AccountMeta::new(worldview_key(&symbol), false),
         AccountMeta::new(mint_key(&symbol), false),
+        AccountMeta::new_readonly(context.fake_usdc_mint(), false),
+        AccountMeta::new_readonly(context.phoenix_collateral_mint(), false),
+        AccountMeta::new(vault_usdc_key(context, &symbol), false),
+        AccountMeta::new(vault_collateral_key(context, &symbol), false),
         AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
         AccountMeta::new_readonly(SPL_TOKEN_PROGRAM_ID, false),
+        AccountMeta::new_readonly(ASSOCIATED_TOKEN_PROGRAM_ID, false),
     ];
     if params
         .legs

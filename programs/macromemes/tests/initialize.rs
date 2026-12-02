@@ -30,6 +30,23 @@ fn initializes_cross_only_worldview() {
     assert_eq!(worldview.admin, admin.to_bytes());
     assert_eq!(worldview.keeper, keeper.to_bytes());
     assert_eq!(worldview.share_mint, mint_key(SYMBOL).to_bytes());
+    assert_eq!(worldview.vault_usdc, vault_usdc_key(&context, SYMBOL).to_bytes());
+    assert_eq!(
+        worldview.vault_collateral,
+        vault_collateral_key(&context, SYMBOL).to_bytes()
+    );
+    for vault in [
+        vault_usdc_key(&context, SYMBOL),
+        vault_collateral_key(&context, SYMBOL),
+    ] {
+        let account = context.svm.get_account(&vault).expect("vault token account");
+        // SPL token account layout: mint at 0..32, owner at 32..64.
+        assert_eq!(
+            &account.data[32..64],
+            worldview_key(SYMBOL).as_ref(),
+            "vault owned by the worldview PDA"
+        );
+    }
     assert_eq!(worldview.legs, legs);
     assert_eq!(worldview.leverage_bps, 20_000);
     assert!(!worldview.paused);

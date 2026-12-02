@@ -16,6 +16,14 @@ pub enum MacroMemesError {
     MissingTraderAccount = 6009,
     InvalidHawkeyeReturn = 6010,
     MathOverflow = 6011,
+    PriceUnavailable = 6012,
+    MintTooSmall = 6013,
+    WorldviewInsolvent = 6014,
+    InvalidAmount = 6015,
+    Paused = 6016,
+    MarketNotActive = 6017,
+    DepositCapExceeded = 6018,
+    SlippageExceeded = 6019,
 }
 
 impl From<MacroMemesError> for ProgramError {

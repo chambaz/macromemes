@@ -51,6 +51,10 @@ pub struct Worldview {
     pub admin: Pubkey,
     pub keeper: Pubkey,
     pub share_mint: Pubkey,
+    /// Worldview-owned USDC account (associated token account).
+    pub vault_usdc: Pubkey,
+    /// Worldview-owned Phoenix collateral token account (associated token account).
+    pub vault_collateral: Pubkey,
     pub leverage_bps: u16,
     pub max_slippage_bps: u16,
     /// Maximum worldview equity after a mint, in USDC atoms.
@@ -63,7 +67,7 @@ pub struct Worldview {
 impl Worldview {
     /// Serialized size; checked against borsh in tests.
     pub const LEN: usize =
-        8 + 1 + 1 + 1 + 1 + 1 + MAX_SYMBOL_LEN + 32 * 3 + 2 + 2 + 8 + 8 + LEG_COUNT * (4 + 32 + 32 + 2 + 1);
+        8 + 1 + 1 + 1 + 1 + 1 + MAX_SYMBOL_LEN + 32 * 5 + 2 + 2 + 8 + 8 + LEG_COUNT * (4 + 32 + 32 + 2 + 1);
 
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -73,6 +77,8 @@ impl Worldview {
         admin: Pubkey,
         keeper: Pubkey,
         share_mint: Pubkey,
+        vault_usdc: Pubkey,
+        vault_collateral: Pubkey,
         leverage_bps: u16,
         max_slippage_bps: u16,
         deposit_cap: u64,
@@ -92,6 +98,8 @@ impl Worldview {
             admin,
             keeper,
             share_mint,
+            vault_usdc,
+            vault_collateral,
             leverage_bps,
             max_slippage_bps,
             deposit_cap,
@@ -152,6 +160,15 @@ pub fn mint_address(worldview: &Pubkey) -> (Pubkey, u8) {
     find_program_address(&[MINT_SEED, worldview], &crate::ID)
 }
 
+/// Associated token account address (SPL Token program).
+pub fn associated_token_address(owner: &Pubkey, mint: &Pubkey) -> Pubkey {
+    let token_program = pinocchio_token::ID;
+    find_program_address(&[owner, &token_program, mint], &ASSOCIATED_TOKEN_PROGRAM_ID).0
+}
+
+pub const ASSOCIATED_TOKEN_PROGRAM_ID: Pubkey =
+    phoenix_rise::ix::constants::ASSOCIATED_TOKEN_PROGRAM_ID.to_bytes();
+
 /// Phoenix trader account PDA for an authority and subaccount (PDA index 0).
 pub fn phoenix_trader_address(authority: &Pubkey, subaccount: u8) -> Pubkey {
     let phoenix = phoenix_rise::ix::PHOENIX_PROGRAM_ID.to_bytes();
@@ -172,7 +189,7 @@ mod tests {
             subaccount: 1,
         };
         let worldview = Worldview::new(
-            b"HAWK", 255, 254, [3; 32], [4; 32], [5; 32], 20_000, 100, 1, 2, [leg; 2],
+            b"HAWK", 255, 254, [3; 32], [4; 32], [5; 32], [6; 32], [7; 32], 20_000, 100, 1, 2, [leg; 2],
         );
         assert_eq!(borsh::to_vec(&worldview).unwrap().len(), Worldview::LEN);
     }
