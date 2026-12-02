@@ -10,7 +10,8 @@
 //! 5. perp_asset_map
 //! 6. cross_trader
 //! 7. isolated_trader   only if a leg uses the isolated subaccount
-//! then global_trader_index and active_trader_buffer accounts (counts in data)
+//!
+//! Then the global_trader_index and active_trader_buffer accounts (counts in data).
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use pinocchio::ProgramResult;
