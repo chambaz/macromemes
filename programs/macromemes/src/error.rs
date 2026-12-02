@@ -14,6 +14,8 @@ pub enum MacroMemesError {
     InvalidAccount = 6007,
     InvalidProgram = 6008,
     MissingTraderAccount = 6009,
+    InvalidHawkeyeReturn = 6010,
+    MathOverflow = 6011,
 }
 
 impl From<MacroMemesError> for ProgramError {

@@ -22,6 +22,7 @@ toml_parser      = "=1.0.6"
 zeroize          = "=1.8.2"
 pinocchio-system = "0.3"
 pinocchio-token = "0.4"
+bytemuck = "1"
 
 [dev-dependencies]
 phoenix-rise                   = { version = "=0.14.0", default-features = false, features = ["core"] }

@@ -37,7 +37,8 @@ use crate::state::{
     phoenix_trader_address, worldview_address,
 };
 
-/// The admin is trusted to give each leg a matching Phoenix `asset_id`, orderbook and spline.
+/// Mint and redeem check each leg's order book against its `asset_id`, so a wrong pairing fails
+/// there rather than mispricing.
 #[derive(BorshSerialize, BorshDeserialize, Clone, Debug, PartialEq, Eq)]
 pub struct InitializeParams {
     pub symbol: Vec<u8>,

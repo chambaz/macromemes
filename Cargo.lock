@@ -2410,6 +2410,7 @@ name = "macromemes"
 version = "0.1.0"
 dependencies = [
  "borsh",
+ "bytemuck",
  "indexmap 2.14.2",
  "phoenix-rise",
  "phoenix-rise-litesvm-test",

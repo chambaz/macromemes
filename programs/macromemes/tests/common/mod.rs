@@ -6,9 +6,11 @@ use std::path::PathBuf;
 
 use borsh::BorshSerialize;
 use macromemes::instructions::initialize::InitializeParams;
+use macromemes::instructions::view_nav::{NavView, ViewNavParams};
 use macromemes::state::{
     CROSS_SUBACCOUNT, ISOLATED_SUBACCOUNT, Leg, mint_address, phoenix_trader_address, worldview_address,
 };
+use phoenix_rise::ix::HAWKEYE_PROGRAM_ID;
 use phoenix_rise::ix::constants::{
     PHOENIX_GLOBAL_CONFIGURATION, PHOENIX_LOG_AUTHORITY, PHOENIX_PROGRAM_ID, SPL_TOKEN_PROGRAM_ID,
     SYSTEM_PROGRAM_ID,
@@ -176,4 +178,75 @@ pub fn expect_custom_error(context: &mut SdkLocalnetContext, ixs: Vec<Instructio
             other => panic!("unexpected error {other:?}\n{}", failure.meta.logs.join("\n")),
         },
     }
+}
+
+/// Hawkeye/Phoenix accounts in the order the program expects: hawkeye, phoenix, global config,
+/// perp asset map. Index and buffer accounts go at the end of the instruction.
+pub fn hawkeye_metas(context: &SdkLocalnetContext) -> Vec<AccountMeta> {
+    vec![
+        AccountMeta::new_readonly(HAWKEYE_PROGRAM_ID, false),
+        AccountMeta::new_readonly(*PHOENIX_PROGRAM_ID, false),
+        AccountMeta::new_readonly(*PHOENIX_GLOBAL_CONFIGURATION, false),
+        AccountMeta::new_readonly(
+            parse_pubkey(&context.fixture.addresses.perp_asset_map).unwrap(),
+            false,
+        ),
+    ]
+}
+
+pub fn index_and_buffer_metas(context: &SdkLocalnetContext) -> Vec<AccountMeta> {
+    parse_pubkeys(&context.fixture.addresses.global_trader_index)
+        .into_iter()
+        .chain(parse_pubkeys(&context.fixture.addresses.active_trader_buffer))
+        .map(|k| AccountMeta::new(k, false))
+        .collect()
+}
+
+pub fn index_counts(context: &SdkLocalnetContext) -> (u8, u8) {
+    (
+        context.fixture.addresses.global_trader_index.len() as u8,
+        context.fixture.addresses.active_trader_buffer.len() as u8,
+    )
+}
+
+pub fn view_nav_ix(context: &SdkLocalnetContext, symbol: &str, isolated: bool) -> Instruction {
+    let (gti, atb) = index_counts(context);
+    let mut accounts = vec![
+        AccountMeta::new_readonly(worldview_key(symbol), false),
+        AccountMeta::new_readonly(mint_key(symbol), false),
+    ];
+    accounts.extend(hawkeye_metas(context));
+    accounts.push(AccountMeta::new_readonly(
+        trader_key(symbol, CROSS_SUBACCOUNT),
+        false,
+    ));
+    if isolated {
+        accounts.push(AccountMeta::new_readonly(
+            trader_key(symbol, ISOLATED_SUBACCOUNT),
+            false,
+        ));
+    }
+    accounts.extend(index_and_buffer_metas(context));
+    program_ix(
+        macromemes::tag::VIEW_NAV,
+        &ViewNavParams {
+            global_trader_index_count: gti,
+            active_trader_buffer_count: atb,
+        },
+        accounts,
+    )
+}
+
+pub fn view_nav(context: &mut SdkLocalnetContext, symbol: &str, isolated: bool) -> NavView {
+    let ix = view_nav_ix(context, symbol, isolated);
+    let meta = context.send_instructions_with_metadata(vec![ix], "payer", "view-nav");
+    borsh::BorshDeserialize::deserialize(&mut &meta.return_data.data[..]).expect("NavView return data")
+}
+
+/// Registers the cross trader and initializes a worldview with the given legs.
+pub fn create_worldview(context: &mut SdkLocalnetContext, symbol: &str, legs: [Leg; 2]) {
+    register_cross_trader(context, symbol);
+    let admin = context.signer_pubkey("payer");
+    let ix = initialize_ix(context, admin, params(symbol, admin, legs));
+    context.send_instructions(vec![ix], "payer", "initialize");
 }

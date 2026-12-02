@@ -7,6 +7,7 @@
 pub mod accounts;
 pub mod error;
 pub mod instructions;
+pub mod phoenix;
 pub mod state;
 
 use pinocchio::account_info::AccountInfo;
@@ -24,6 +25,7 @@ pub const MAX_CPI_ACCOUNTS: usize = 16;
 /// Instruction tags: the first byte of instruction data.
 pub mod tag {
     pub const INITIALIZE_WORLDVIEW: u8 = 0;
+    pub const VIEW_NAV: u8 = 1;
 }
 
 entrypoint!(process_instruction);
@@ -36,6 +38,7 @@ pub fn process_instruction(program_id: &Pubkey, accounts: &[AccountInfo], data: 
     let (&tag, data) = data.split_first().ok_or(MacroMemesError::UnknownInstruction)?;
     match tag {
         tag::INITIALIZE_WORLDVIEW => instructions::initialize::process(accounts, data),
+        tag::VIEW_NAV => instructions::view_nav::process(accounts, data),
         _ => Err(MacroMemesError::UnknownInstruction.into()),
     }
 }
