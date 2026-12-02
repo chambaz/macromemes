@@ -72,8 +72,10 @@ pub fn shares_to_mint(supply: u64, equity_before_post: i64, equity_after: i64) -
     u64::try_from(shares).map_err(|_| MacroMemesError::MathOverflow)
 }
 
-/// USDC owed to a redeemer: the equity their trades removed, valued at the post-trade marks,
-/// capped at their pro-rata share. The redeemer pays their own slippage and fees.
+/// USDC owed to a redeemer: their pro-rata share of the equity (revalued at post-trade marks),
+/// minus what their closing trades cost. Closing a position moves no equity out of the Phoenix
+/// account, so `equity_before_post − equity_after` is exactly those costs (fees and slippage).
+/// After paying this out, the remaining holders keep exactly their pro-rata share.
 pub fn redeem_payout(shares: u64, supply: u64, equity_before_post: i64, equity_after: i64) -> Result<u64> {
     if shares == 0 || shares > supply {
         return Err(MacroMemesError::InvalidAmount);
@@ -81,9 +83,9 @@ pub fn redeem_payout(shares: u64, supply: u64, equity_before_post: i64, equity_a
     if equity_before_post <= 0 {
         return Ok(0);
     }
-    let removed = (i128::from(equity_before_post) - i128::from(equity_after)).max(0) as u128;
-    let pro_rata = u128::from(shares) * equity_before_post as u128 / u128::from(supply);
-    u64::try_from(removed.min(pro_rata)).map_err(|_| MacroMemesError::MathOverflow)
+    let pro_rata = i128::from(shares) * i128::from(equity_before_post) / i128::from(supply);
+    let costs = (i128::from(equity_before_post) - i128::from(equity_after)).max(0);
+    u64::try_from((pro_rata - costs).max(0)).map_err(|_| MacroMemesError::MathOverflow)
 }
 
 #[cfg(test)]
@@ -148,13 +150,17 @@ mod tests {
     }
 
     #[test]
-    fn redeem_pays_removed_equity_capped_at_pro_rata() {
-        // 25 of 100 shares, equity 200: pro-rata 50. Trades removed 48 (2 lost to fees).
-        assert_eq!(redeem_payout(25, 100, 200, 152).unwrap(), 48);
-        // Never more than pro-rata, even if more equity left the account.
-        assert_eq!(redeem_payout(25, 100, 200, 140).unwrap(), 50);
-        // Equity that grew during the redeem pays nothing extra.
-        assert_eq!(redeem_payout(25, 100, 200, 210).unwrap(), 0);
+    fn redeem_pays_pro_rata_minus_own_closing_costs() {
+        // 25 of 100 shares, equity 200: pro-rata 50. Closing cost 2 (equity 200 -> 198).
+        assert_eq!(redeem_payout(25, 100, 200, 198).unwrap(), 48);
+        // Remaining holders keep exactly their share: 198 - 48 = 150 = 75% of 200.
+        assert_eq!(198 - 48, 150);
+        // Equity that rose during the redeem (a favourable fill) pays no more than pro-rata.
+        assert_eq!(redeem_payout(25, 100, 200, 205).unwrap(), 50);
+        // The last holder gets everything left after their costs.
+        assert_eq!(redeem_payout(100, 100, 200, 197).unwrap(), 197);
+        // Costs larger than the share pay nothing, never a negative amount.
+        assert_eq!(redeem_payout(1, 100, 200, 150).unwrap(), 0);
         assert_eq!(
             redeem_payout(0, 100, 200, 150),
             Err(MacroMemesError::InvalidAmount)

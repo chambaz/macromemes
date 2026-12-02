@@ -27,6 +27,7 @@ bytemuck = "1"
 [dev-dependencies]
 phoenix-rise                   = { version = "=0.14.0", default-features = false, features = ["core"] }
 phoenix-rise-litesvm-test      = "=0.14.0"
+solana-clock = "3"
 solana-compute-budget-interface = "3.0"
 solana-instruction             = { version = "3.4", default-features = false, features = ["std"] }
 solana-transaction-error       = "3.3"

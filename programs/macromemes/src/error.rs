@@ -24,6 +24,7 @@ pub enum MacroMemesError {
     MarketNotActive = 6017,
     DepositCapExceeded = 6018,
     SlippageExceeded = 6019,
+    WithdrawalQueued = 6020,
 }
 
 impl From<MacroMemesError> for ProgramError {

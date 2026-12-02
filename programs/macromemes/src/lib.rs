@@ -30,6 +30,7 @@ pub mod tag {
     pub const INITIALIZE_WORLDVIEW: u8 = 0;
     pub const VIEW_NAV: u8 = 1;
     pub const MINT: u8 = 2;
+    pub const REDEEM: u8 = 3;
 }
 
 entrypoint!(process_instruction);
@@ -44,6 +45,7 @@ pub fn process_instruction(program_id: &Pubkey, accounts: &[AccountInfo], data: 
         tag::INITIALIZE_WORLDVIEW => instructions::initialize::process(accounts, data),
         tag::VIEW_NAV => instructions::view_nav::process(accounts, data),
         tag::MINT => instructions::mint::process(accounts, data),
+        tag::REDEEM => instructions::redeem::process(accounts, data),
         _ => Err(MacroMemesError::UnknownInstruction.into()),
     }
 }

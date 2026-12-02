@@ -392,3 +392,47 @@ pub fn with_compute_budget(ix: Instruction) -> Vec<Instruction> {
 pub fn token_balance(context: &SdkLocalnetContext, account: &Pubkey) -> u64 {
     context.token_amount(account)
 }
+
+pub fn redeem_ix(
+    context: &SdkLocalnetContext,
+    symbol: &str,
+    markets: [&str; 2],
+    isolated: bool,
+    user: &Minter,
+    shares: u64,
+    min_usdc_out: u64,
+) -> Instruction {
+    let (gti, atb) = index_counts(context);
+    let mut accounts = vec![
+        AccountMeta::new(user.pubkey, true),
+        AccountMeta::new_readonly(worldview_key(symbol), false),
+        AccountMeta::new(mint_key(symbol), false),
+        AccountMeta::new(ata(&user.pubkey, &mint_key(symbol)), false),
+        AccountMeta::new(user.usdc, false),
+        AccountMeta::new(vault_usdc_key(context, symbol), false),
+        AccountMeta::new(vault_collateral_key(context, symbol), false),
+        AccountMeta::new(
+            parse_pubkey(&context.fixture.addresses.withdraw_queue).unwrap(),
+            false,
+        ),
+    ];
+    accounts.extend(venue_metas(context, symbol, markets, isolated));
+    program_ix(
+        macromemes::tag::REDEEM,
+        &macromemes::instructions::redeem::RedeemParams {
+            shares,
+            min_usdc_out,
+            global_trader_index_count: gti,
+            active_trader_buffer_count: atb,
+        },
+        accounts,
+    )
+}
+
+/// The fixture's USDC deposit cooldown is 150 slots (mainnet: 0). Moves the clock past it and
+/// refreshes prices, which go stale when the clock jumps.
+pub fn pass_deposit_cooldown(context: &mut SdkLocalnetContext) {
+    let slot = context.svm.get_sysvar::<solana_clock::Clock>().slot;
+    context.svm.warp_to_slot(slot + 151);
+    prime_markets(context);
+}
