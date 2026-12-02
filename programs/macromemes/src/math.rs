@@ -57,17 +57,17 @@ pub fn open_side(weight_bps: i16) -> Side {
     if weight_bps > 0 { Side::Bid } else { Side::Ask }
 }
 
-/// Worst acceptable price for a market order, `slippage_bps` away from the index price.
+/// Worst acceptable price for a market order, `slippage_bps` away from the reference (mark) price.
 /// Rounds against the trader so the limit is never looser than asked.
-pub fn limit_price_ticks(index_ticks: u64, slippage_bps: u16, side: Side) -> Result<u64> {
-    if index_ticks == 0 {
+pub fn limit_price_ticks(reference_ticks: u64, slippage_bps: u16, side: Side) -> Result<u64> {
+    if reference_ticks == 0 {
         return Err(MacroMemesError::PriceUnavailable);
     }
-    let index = u128::from(index_ticks);
+    let reference = u128::from(reference_ticks);
     let bps = BPS as u128;
     let price = match side {
-        Side::Bid => index * (bps + u128::from(slippage_bps)) / bps,
-        Side::Ask => (index * (bps - u128::from(slippage_bps))).div_ceil(bps),
+        Side::Bid => reference * (bps + u128::from(slippage_bps)) / bps,
+        Side::Ask => (reference * (bps - u128::from(slippage_bps))).div_ceil(bps),
     };
     u64::try_from(price).map_err(|_| MacroMemesError::MathOverflow)
 }
@@ -165,7 +165,7 @@ mod tests {
     fn limit_price_is_never_looser_than_slippage() {
         assert_eq!(limit_price_ticks(10_000, 100, Side::Bid).unwrap(), 10_100);
         assert_eq!(limit_price_ticks(10_000, 100, Side::Ask).unwrap(), 9_900);
-        // Rounds toward the index: down for bids, up for asks.
+        // Rounds toward the reference: down for bids, up for asks.
         assert_eq!(limit_price_ticks(10_001, 100, Side::Bid).unwrap(), 10_101);
         assert_eq!(limit_price_ticks(10_001, 100, Side::Ask).unwrap(), 9_901);
         assert_eq!(

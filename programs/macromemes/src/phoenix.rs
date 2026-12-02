@@ -6,7 +6,7 @@ use bytemuck::Pod;
 use phoenix_rise::accounts::orderbook::Orderbook;
 use phoenix_rise::ix::constants::{PROD_PHOENIX_GLOBAL_CONFIGURATION, PROD_PHOENIX_PROGRAM_ID};
 use phoenix_rise::ix::discriminants::HawkeyeInstruction;
-use phoenix_rise::ix::hawkeye::{ViewAssetReturn, ViewBboReturn, ViewMarginReturn, decode_hawkeye_return};
+use phoenix_rise::ix::hawkeye::{ViewAssetReturn, ViewMarginReturn, decode_hawkeye_return};
 use pinocchio::account_info::AccountInfo;
 use pinocchio::cpi::{get_return_data, slice_invoke};
 use pinocchio::instruction::{AccountMeta, Instruction};
@@ -82,15 +82,6 @@ pub struct Position {
     pub value: i64,
 }
 
-/// Best bid/offer, mark and index for one market.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Prices {
-    pub best_bid_ticks: Option<u64>,
-    pub best_ask_ticks: Option<u64>,
-    pub mark_ticks: u64,
-    pub index_ticks: u64,
-}
-
 impl<'a> Hawkeye<'a> {
     pub fn validate(&self) -> Result<(), ProgramError> {
         if self.program.key() != &HAWKEYE_PROGRAM_ID || self.phoenix_program.key() != &PHOENIX_PROGRAM_ID {
@@ -136,17 +127,6 @@ impl<'a> Hawkeye<'a> {
             base_lots: view.base_lots,
             mark_ticks: view.mark_price_ticks,
             value: view.position_value_quote_lots,
-        })
-    }
-
-    pub fn prices(&self, orderbook: &AccountInfo, spline: &AccountInfo) -> Result<Prices, ProgramError> {
-        let view: ViewBboReturn =
-            self.call(HawkeyeInstruction::ViewBbo, &[], &[orderbook, spline], "view_bbo")?;
-        Ok(Prices {
-            best_bid_ticks: view.best_bid_ticks(),
-            best_ask_ticks: view.best_ask_ticks(),
-            mark_ticks: view.mark_price_ticks,
-            index_ticks: view.index_price_ticks,
         })
     }
 

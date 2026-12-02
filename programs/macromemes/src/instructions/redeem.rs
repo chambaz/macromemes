@@ -120,11 +120,10 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         } else {
             Side::Bid
         };
-        let prices = venue.hawkeye.prices(accounts.orderbook, accounts.spline)?;
         let order = Order {
             side,
             base_lots: lots,
-            limit_ticks: limit_price_ticks(prices.index_ticks, worldview.max_slippage_bps, side)?,
+            limit_ticks: limit_price_ticks(position.mark_ticks, worldview.max_slippage_bps, side)?,
             reduce_only: true,
         };
         market_order(

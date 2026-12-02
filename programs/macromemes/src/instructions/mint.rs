@@ -4,6 +4,9 @@
 //! equity_before_post is the pre-mint equity revalued at the post-trade marks. The minter pays
 //! their own slippage and fees, and their trades never revalue other holders.
 //!
+//! Orders are fill-or-kill and fail rather than fill more than `max_slippage_bps` from Phoenix's
+//! mark price, which is oracle-weighted and clamped against the book.
+//!
 //! Accounts:
 //! 0. user             signer, writable
 //! 1. worldview
@@ -122,15 +125,17 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     // Each isolated account gets its leg's share of the deposit, so it runs at the same leverage.
     fund_isolated(&venue, &authority, worldview.legs(), params.usdc_in)?;
 
-    // Open the minter's share of each leg: fill-or-kill, limited to max slippage from the index.
+    // Open the minter's share of each leg: fill-or-kill, limited to max slippage from the mark.
+    // The mark comes from the position read above; Hawkeye's best-bid/offer view walks the whole
+    // book and costs over 200k compute on mainnet.
     for (i, leg) in worldview.legs().iter().enumerate() {
         let accounts = venue.leg(i);
-        let prices = venue.hawkeye.prices(accounts.orderbook, accounts.spline)?;
+        let mark_ticks = before[i].mark_ticks;
         let base_lots = order_base_lots(
             params.usdc_in,
             worldview.leverage_bps,
             leg.weight_bps,
-            prices.mark_ticks,
+            mark_ticks,
             accounts.market.tick_size,
         )?;
         if base_lots == 0 {
@@ -140,7 +145,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         let order = Order {
             side,
             base_lots,
-            limit_ticks: limit_price_ticks(prices.index_ticks, worldview.max_slippage_bps, side)?,
+            limit_ticks: limit_price_ticks(mark_ticks, worldview.max_slippage_bps, side)?,
             reduce_only: false,
         };
         market_order(

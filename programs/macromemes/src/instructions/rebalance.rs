@@ -2,7 +2,7 @@
 //! drifted more than `REBALANCE_BAND_BPS`, and keep each isolated account at the same leverage.
 //!
 //! Keeper-only for now: a permissionless rebalance could be sandwiched on thin books. Orders are
-//! limited to max slippage from the index price, never the book.
+//! limited to max slippage from Phoenix's mark price, never the book.
 //!
 //! Accounts:
 //! 0. keeper     signer
@@ -27,7 +27,7 @@ use crate::venue::Venue;
 
 /// A leg is traded back only when it is more than 10% away from its target size.
 pub const REBALANCE_BAND_BPS: u64 = 1_000;
-/// Rebalance trades accept at most this slippage from the index, whatever users are allowed:
+/// Rebalance trades accept at most this slippage from the mark, whatever users are allowed:
 /// the keeper chooses when to trade, so it gets a tighter limit.
 pub const REBALANCE_MAX_SLIPPAGE_BPS: u16 = 50;
 
@@ -79,12 +79,11 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     let current = positions(&venue, &worldview)?;
     for (i, (leg, position)) in worldview.legs().iter().zip(&current).enumerate() {
         let accounts = venue.leg(i);
-        let prices = venue.hawkeye.prices(accounts.orderbook, accounts.spline)?;
         let target = target_base_lots(
             equity,
             worldview.leverage_bps,
             leg.weight_bps,
-            prices.mark_ticks,
+            position.mark_ticks,
             accounts.market.tick_size,
         )?;
         let delta = i128::from(target) - i128::from(position.base_lots);
@@ -96,7 +95,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         let order = Order {
             side,
             base_lots: delta.unsigned_abs() as u64,
-            limit_ticks: limit_price_ticks(prices.index_ticks, slippage_bps, side)?,
+            limit_ticks: limit_price_ticks(position.mark_ticks, slippage_bps, side)?,
             // Shrinking a position toward its target is reduce-only; growing it is not.
             reduce_only: delta.signum() != i128::from(target).signum(),
         };
