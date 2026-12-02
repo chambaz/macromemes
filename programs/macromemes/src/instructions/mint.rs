@@ -1,4 +1,4 @@
-//! `mint`: deposit USDC, open the depositor's share of each leg on Phoenix, mint shares.
+//! `mint`: deposit USDC, open the depositor's share of every leg on Phoenix, mint shares.
 //!
 //! Pricing: shares = supply × (equity_after − equity_before_post) / equity_before_post, where
 //! equity_before_post is the pre-mint equity revalued at the post-trade marks. The minter pays
@@ -23,13 +23,12 @@ use pinocchio::{ProgramResult, seeds};
 use pinocchio_token::instructions::{MintTo, Transfer};
 use pinocchio_token::state::Mint;
 
-use crate::cpi::{
-    Authority, Order, Vaults, ember_deposit, market_order, phoenix_deposit, transfer_collateral,
-};
+use crate::collateral::fund_isolated;
+use crate::cpi::{Authority, Order, Vaults, ember_deposit, market_order, phoenix_deposit};
 use crate::error::MacroMemesError;
 use crate::math::{limit_price_ticks, mark_move_pnl, open_side, order_base_lots, shares_to_mint};
-use crate::phoenix::{MARKET_ACTIVE, Position};
-use crate::state::{BPS, ISOLATED_SUBACCOUNT, LEG_COUNT, WORLDVIEW_SEED, Worldview};
+use crate::phoenix::Position;
+use crate::state::{MAX_LEGS, WORLDVIEW_SEED, Worldview};
 use crate::venue::Venue;
 
 #[derive(BorshSerialize, BorshDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +80,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         params.global_trader_index_count,
         params.active_trader_buffer_count,
     )?;
-    if venue.legs.iter().any(|leg| leg.market.status != MARKET_ACTIVE) {
+    if !venue.all_markets_active() {
         return Err(MacroMemesError::MarketNotActive.into());
     }
 
@@ -120,26 +119,12 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         venue.traders.cross,
         params.usdc_in,
     )?;
-    if let (Some(isolated), Some(leg)) = (
-        venue.traders.isolated,
-        worldview
-            .legs
-            .iter()
-            .find(|leg| leg.subaccount == ISOLATED_SUBACCOUNT),
-    ) {
-        // The isolated account gets its leg's share of collateral, so it runs at the same leverage.
-        let amount = u128::from(params.usdc_in) * u128::from(leg.weight_bps.unsigned_abs()) / BPS as u128;
-        transfer_collateral(
-            &venue.phoenix,
-            &authority,
-            venue.traders.cross,
-            isolated,
-            amount as u64,
-        )?;
-    }
+    // Each isolated account gets its leg's share of the deposit, so it runs at the same leverage.
+    fund_isolated(&venue, &authority, worldview.legs(), params.usdc_in)?;
 
     // Open the minter's share of each leg: fill-or-kill, limited to max slippage from the index.
-    for (leg, accounts) in worldview.legs.iter().zip(&venue.legs) {
+    for (i, leg) in worldview.legs().iter().enumerate() {
+        let accounts = venue.leg(i);
         let prices = venue.hawkeye.prices(accounts.orderbook, accounts.spline)?;
         let base_lots = order_base_lots(
             params.usdc_in,
@@ -161,7 +146,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         market_order(
             &venue.phoenix,
             &authority,
-            venue.traders.for_leg(leg),
+            venue.traders.for_leg(i),
             accounts.orderbook,
             accounts.spline,
             &order,
@@ -171,18 +156,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     // Price the shares with old positions revalued at the new marks.
     let equity_after = venue.traders.equity(&venue.hawkeye)?;
     let after = positions(&venue, &worldview)?;
-    let mut equity_before_post = equity_before;
-    for ((old, new), accounts) in before.iter().zip(&after).zip(&venue.legs) {
-        let pnl = mark_move_pnl(
-            old.base_lots,
-            old.mark_ticks,
-            new.mark_ticks,
-            accounts.market.tick_size,
-        )?;
-        equity_before_post = equity_before_post
-            .checked_add(pnl)
-            .ok_or(MacroMemesError::MathOverflow)?;
-    }
+    let equity_before_post = revalue(&venue, equity_before, &before, &after)?;
     let supply = Mint::from_account_info(share_mint)?.supply();
     let shares = shares_to_mint(supply, equity_before_post, equity_after)?;
     if shares < params.min_shares_out {
@@ -197,11 +171,32 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     .invoke_signed(&signer)
 }
 
-/// Each leg's position on the trader account that holds it.
-pub(crate) fn positions(venue: &Venue, worldview: &Worldview) -> Result<[Position; LEG_COUNT], ProgramError> {
-    let mut out = [Position::default(); LEG_COUNT];
-    for (leg, slot) in worldview.legs.iter().zip(out.iter_mut()) {
-        *slot = venue.hawkeye.position(venue.traders.for_leg(leg), leg.asset_id)?;
+/// Each leg's position on the trader account that holds it. Slots past the last leg are empty.
+pub(crate) fn positions(venue: &Venue, worldview: &Worldview) -> Result<[Position; MAX_LEGS], ProgramError> {
+    let mut out = [Position::default(); MAX_LEGS];
+    for (i, leg) in worldview.legs().iter().enumerate() {
+        out[i] = venue.hawkeye.position(venue.traders.for_leg(i), leg.asset_id)?;
     }
     Ok(out)
+}
+
+/// `equity` with the `before` positions revalued from their old marks to the `after` marks.
+/// Used so a user's own trades never revalue the other holders.
+pub(crate) fn revalue(
+    venue: &Venue,
+    equity: i64,
+    before: &[Position; MAX_LEGS],
+    after: &[Position; MAX_LEGS],
+) -> Result<i64, ProgramError> {
+    let mut revalued = equity;
+    for (i, (old, new)) in before.iter().zip(after).enumerate().take(venue.leg_count()) {
+        let pnl = mark_move_pnl(
+            old.base_lots,
+            old.mark_ticks,
+            new.mark_ticks,
+            venue.leg(i).market.tick_size,
+        )?;
+        revalued = revalued.checked_add(pnl).ok_or(MacroMemesError::MathOverflow)?;
+    }
+    Ok(revalued)
 }

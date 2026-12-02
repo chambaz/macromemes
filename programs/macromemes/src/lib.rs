@@ -1,10 +1,11 @@
 //! MacroMemes: worldview tokens backed by Phoenix perp baskets.
 //!
 //! Each worldview is a program PDA that is also a Phoenix trader authority. It holds a fixed
-//! two-leg basket at a fixed leverage. Minting opens the minter's share of the basket on
+//! basket of up to six legs at a fixed leverage. Minting opens the minter's share of the basket on
 //! Phoenix's order book in the same transaction; redeeming closes it and returns USDC.
 
 pub mod accounts;
+pub mod collateral;
 pub mod cpi;
 pub mod error;
 pub mod instructions;

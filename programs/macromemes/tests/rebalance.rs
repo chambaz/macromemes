@@ -3,11 +3,10 @@ mod common;
 use common::*;
 use macromemes::error::MacroMemesError;
 use macromemes::instructions::view_nav::NavView;
-use macromemes::state::{CROSS_SUBACCOUNT, ISOLATED_SUBACCOUNT};
+use macromemes::state::CROSS_SUBACCOUNT;
 use phoenix_rise_litesvm_test::SdkLocalnetContext;
 
 const SYMBOL: &str = "HAWK";
-const MARKETS: [&str; 2] = ["BTC", "ETH"];
 const USDC: u64 = 1_000_000;
 
 /// Long BTC (isolated) / long ETH, or short BTC / short ETH (both cross); 80/20 at 2x.
@@ -26,7 +25,7 @@ fn worldview(context: &mut SdkLocalnetContext, isolated: bool) {
     create_worldview(context, SYMBOL, legs);
     prime_markets(context);
     let user = minter(context, "taker0", SYMBOL, 1_000 * USDC);
-    let ix = mint_ix(context, SYMBOL, MARKETS, isolated, &user, 100 * USDC, 1);
+    let ix = mint_ix(context, SYMBOL, &user, 100 * USDC, 1);
     context.send_instructions(with_compute_budget(ix), &user.name, "mint");
 }
 
@@ -41,16 +40,16 @@ fn targets(context: &SdkLocalnetContext, nav: &NavView, sign: i64) -> [i64; 2] {
     out
 }
 
-fn rebalance(context: &mut SdkLocalnetContext, isolated: bool) {
+fn rebalance(context: &mut SdkLocalnetContext) {
     let keeper = context.signer_pubkey("payer");
     context.svm.expire_blockhash();
-    let ix = rebalance_ix(context, SYMBOL, MARKETS, isolated, keeper);
+    let ix = rebalance_ix(context, SYMBOL, keeper);
     let meta = context.send_instructions_with_metadata(with_compute_budget(ix), "payer", "rebalance");
     eprintln!("rebalance compute units: {}", meta.compute_units_consumed);
 }
 
 fn assert_at_targets(after: &NavView, expected: [i64; 2]) {
-    for (i, leg) in after.legs.iter().enumerate() {
+    for (i, leg) in after.legs.iter().enumerate().take(after.leg_count as usize) {
         // A leg already inside the 10% band is left alone.
         let band = expected[i].abs() / 10 + 1;
         assert!(
@@ -76,7 +75,7 @@ fn trades_drifted_legs_back_to_target() {
 
     // BTC +15%: the short BTC leg loses, so its weight and the leverage rise past the band.
     context.move_market_price_usd("BTC", 115_000.0);
-    let drifted = view_nav(&mut context, SYMBOL, false);
+    let drifted = view_nav(&mut context, SYMBOL);
     let gross = (drifted.legs[0].value.abs() + drifted.legs[1].value.abs()) as f64;
     assert!(
         gross / drifted.equity as f64 > 2.3,
@@ -85,8 +84,8 @@ fn trades_drifted_legs_back_to_target() {
     );
 
     let expected = targets(&context, &drifted, -1);
-    rebalance(&mut context, false);
-    assert_at_targets(&view_nav(&mut context, SYMBOL, false), expected);
+    rebalance(&mut context);
+    assert_at_targets(&view_nav(&mut context, SYMBOL), expected);
 }
 
 #[test]
@@ -96,19 +95,19 @@ fn rebalances_the_isolated_leg_and_its_collateral() {
 
     // BTC -15%: the long BTC leg (isolated) loses and its account's leverage rises.
     context.move_market_price_usd("BTC", 85_000.0);
-    let drifted = view_nav(&mut context, SYMBOL, true);
+    let drifted = view_nav(&mut context, SYMBOL);
     let expected = targets(&context, &drifted, 1);
-    rebalance(&mut context, true);
-    assert_at_targets(&view_nav(&mut context, SYMBOL, true), expected);
+    rebalance(&mut context);
+    assert_at_targets(&view_nav(&mut context, SYMBOL), expected);
 }
 
 #[test]
 fn does_nothing_inside_the_band() {
     let mut context = setup();
     worldview(&mut context, false);
-    let before = view_nav(&mut context, SYMBOL, false);
-    rebalance(&mut context, false);
-    let after = view_nav(&mut context, SYMBOL, false);
+    let before = view_nav(&mut context, SYMBOL);
+    rebalance(&mut context);
+    let after = view_nav(&mut context, SYMBOL);
     assert_eq!(before.legs[0].base_lots, after.legs[0].base_lots);
     assert_eq!(before.legs[1].base_lots, after.legs[1].base_lots);
 }
@@ -118,7 +117,7 @@ fn only_the_keeper_can_rebalance() {
     let mut context = setup();
     worldview(&mut context, false);
     let stranger = context.add_signer("stranger", 1_000_000_000);
-    let ix = rebalance_ix(&context, SYMBOL, MARKETS, false, stranger);
+    let ix = rebalance_ix(&context, SYMBOL, stranger);
     assert_eq!(
         expect_custom_error(&mut context, with_compute_budget(ix), "stranger"),
         MacroMemesError::Unauthorized as u32

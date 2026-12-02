@@ -14,7 +14,7 @@ use pinocchio::program_error::ProgramError;
 use pinocchio::pubkey::Pubkey;
 
 use crate::error::MacroMemesError;
-use crate::state::{CROSS_SUBACCOUNT, ISOLATED_SUBACCOUNT, LEG_COUNT, Leg, phoenix_trader_address};
+use crate::state::{CROSS_SUBACCOUNT, Leg, MAX_LEGS, phoenix_trader_address};
 
 pub const PHOENIX_PROGRAM_ID: Pubkey = PROD_PHOENIX_PROGRAM_ID.to_bytes();
 pub const GLOBAL_CONFIG: Pubkey = PROD_PHOENIX_GLOBAL_CONFIGURATION.to_bytes();
@@ -26,7 +26,7 @@ pub const MARKET_ACTIVE: u8 = 1;
 const MAX_HAWKEYE_ACCOUNTS: usize = 16;
 
 /// Static facts about a market, read from its order book account.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Market {
     pub asset_id: u32,
     pub status: u8,
@@ -65,7 +65,7 @@ pub struct Hawkeye<'a> {
 }
 
 /// A trader account's margin state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Margin {
     pub equity: i64,
     /// Collateral Phoenix lets the account withdraw or transfer now. Phoenix counts little or no
@@ -199,44 +199,103 @@ impl<'a> Hawkeye<'a> {
     }
 }
 
-/// The worldview's Phoenix trader accounts, checked against their derived addresses.
+/// The worldview's Phoenix trader accounts: the cross account, and one isolated account per
+/// isolated leg. Each is checked against its derived address.
 pub struct Traders<'a> {
     pub cross: &'a AccountInfo,
-    pub isolated: Option<&'a AccountInfo>,
+    /// The account holding each leg: `cross` for a cross leg, its own account for an isolated leg.
+    by_leg: [&'a AccountInfo; MAX_LEGS],
+    /// Which legs are isolated.
+    isolated: [bool; MAX_LEGS],
+    count: usize,
 }
 
 impl<'a> Traders<'a> {
-    pub fn validate(&self, worldview: &Pubkey, legs: &[Leg; LEG_COUNT]) -> Result<(), ProgramError> {
-        if self.cross.key() != &phoenix_trader_address(worldview, CROSS_SUBACCOUNT) {
+    /// Takes the cross account and, from the front of `accounts`, one account per isolated leg in
+    /// leg order. Returns the traders and the accounts after them.
+    pub fn parse(
+        worldview: &Pubkey,
+        legs: &[Leg],
+        cross: &'a AccountInfo,
+        mut accounts: &'a [AccountInfo],
+    ) -> Result<(Self, &'a [AccountInfo]), ProgramError> {
+        if cross.key() != &phoenix_trader_address(worldview, CROSS_SUBACCOUNT) {
             return Err(MacroMemesError::InvalidAccount.into());
         }
-        let needs_isolated = legs.iter().any(|leg| leg.subaccount == ISOLATED_SUBACCOUNT);
-        match (needs_isolated, self.isolated) {
-            (true, Some(isolated))
-                if isolated.key() == &phoenix_trader_address(worldview, ISOLATED_SUBACCOUNT) =>
-            {
-                Ok(())
+        let mut traders = Self {
+            cross,
+            by_leg: [cross; MAX_LEGS],
+            isolated: [false; MAX_LEGS],
+            count: legs.len(),
+        };
+        for (i, leg) in legs.iter().enumerate() {
+            if !leg.is_isolated() {
+                continue;
             }
-            (false, None) => Ok(()),
-            _ => Err(MacroMemesError::InvalidAccount.into()),
+            let [trader, rest @ ..] = accounts else {
+                return Err(ProgramError::NotEnoughAccountKeys);
+            };
+            if trader.key() != &phoenix_trader_address(worldview, leg.subaccount) {
+                return Err(MacroMemesError::InvalidAccount.into());
+            }
+            traders.by_leg[i] = trader;
+            traders.isolated[i] = true;
+            accounts = rest;
         }
+        Ok((traders, accounts))
     }
 
-    pub fn for_leg(&self, leg: &Leg) -> &'a AccountInfo {
-        match (leg.subaccount, self.isolated) {
-            (ISOLATED_SUBACCOUNT, Some(isolated)) => isolated,
-            _ => self.cross,
+    /// The account that holds leg `i`.
+    pub fn for_leg(&self, i: usize) -> &'a AccountInfo {
+        self.by_leg[i]
+    }
+
+    /// The isolated accounts, with the index of the leg each holds.
+    pub fn isolated(&self) -> impl Iterator<Item = (usize, &'a AccountInfo)> + '_ {
+        (0..self.count)
+            .filter(|&i| self.isolated[i])
+            .map(|i| (i, self.by_leg[i]))
+    }
+
+    /// Every trader account's margin at this moment. Each read is a Hawkeye call, so code that
+    /// needs margins again before any state changes reuses this snapshot.
+    pub fn margins(&self, hawkeye: &Hawkeye<'a>) -> Result<Margins, ProgramError> {
+        let cross = hawkeye.margin(self.cross)?;
+        let mut snapshot = Margins {
+            cross,
+            isolated: [Margin::default(); MAX_LEGS],
+            equity: cross.equity,
+        };
+        for (i, account) in self.isolated() {
+            let margin = hawkeye.margin(account)?;
+            snapshot.isolated[i] = margin;
+            snapshot.equity = snapshot
+                .equity
+                .checked_add(margin.equity)
+                .ok_or(MacroMemesError::MathOverflow)?;
         }
+        Ok(snapshot)
     }
 
     /// Worldview equity across all its trader accounts.
     pub fn equity(&self, hawkeye: &Hawkeye<'a>) -> Result<i64, ProgramError> {
-        let mut equity = hawkeye.equity(self.cross)?;
-        if let Some(isolated) = self.isolated {
-            equity = equity
-                .checked_add(hawkeye.equity(isolated)?)
-                .ok_or(MacroMemesError::MathOverflow)?;
-        }
-        Ok(equity)
+        Ok(self.margins(hawkeye)?.equity)
+    }
+}
+
+/// A snapshot of every trader account's margin, from `Traders::margins`.
+#[derive(Clone, Copy, Debug)]
+pub struct Margins {
+    pub cross: Margin,
+    /// By leg index; only isolated legs' entries are set.
+    isolated: [Margin; MAX_LEGS],
+    /// Worldview equity: the sum over all its trader accounts.
+    pub equity: i64,
+}
+
+impl Margins {
+    /// The margin of the isolated account that holds leg `i`.
+    pub fn isolated(&self, i: usize) -> Margin {
+        self.isolated[i]
     }
 }

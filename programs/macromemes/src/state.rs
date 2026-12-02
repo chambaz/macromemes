@@ -13,19 +13,21 @@ use crate::error::MacroMemesError;
 pub const WORLDVIEW_SEED: &[u8] = b"worldview";
 pub const MINT_SEED: &[u8] = b"mint";
 pub const MAX_SYMBOL_LEN: usize = 16;
-pub const LEG_COUNT: usize = 2;
+/// Most legs a worldview can hold.
+pub const MAX_LEGS: usize = 6;
 pub const BPS: i64 = 10_000;
 /// Hard ceiling on leverage. The product uses 2x; 3x brings liquidation within a ~30% move.
 pub const MAX_LEVERAGE_BPS: u16 = 30_000;
 pub const MAX_SLIPPAGE_BPS: u16 = 500;
 /// Phoenix subaccount index of the cross-margin account.
 pub const CROSS_SUBACCOUNT: u8 = 0;
-/// Phoenix subaccount index used for an isolated-only (commodity) leg.
-pub const ISOLATED_SUBACCOUNT: u8 = 1;
+/// Highest Phoenix subaccount index an isolated leg may use. Each isolated leg has its own
+/// subaccount (1..=MAX_LEGS), because a Phoenix isolated account holds exactly one position.
+pub const MAX_ISOLATED_SUBACCOUNT: u8 = MAX_LEGS as u8;
 pub const SHARE_DECIMALS: u8 = 6;
 
 const DISCRIMINATOR: [u8; 8] = *b"WRLDVIEW";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 
 #[derive(BorshSerialize, BorshDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Leg {
@@ -33,10 +35,25 @@ pub struct Leg {
     pub asset_id: u32,
     pub orderbook: Pubkey,
     pub spline: Pubkey,
-    /// Signed share of gross exposure. The two legs' absolute weights sum to 10,000.
+    /// Signed share of gross exposure. The legs' absolute weights sum to 10,000.
     pub weight_bps: i16,
-    /// `CROSS_SUBACCOUNT` or `ISOLATED_SUBACCOUNT`.
+    /// `CROSS_SUBACCOUNT`, or this leg's own isolated subaccount (1..=MAX_ISOLATED_SUBACCOUNT).
     pub subaccount: u8,
+}
+
+impl Leg {
+    /// An unused slot in the fixed-size leg array.
+    pub const EMPTY: Self = Self {
+        asset_id: 0,
+        orderbook: [0; 32],
+        spline: [0; 32],
+        weight_bps: 0,
+        subaccount: CROSS_SUBACCOUNT,
+    };
+
+    pub fn is_isolated(&self) -> bool {
+        self.subaccount != CROSS_SUBACCOUNT
+    }
 }
 
 #[derive(BorshSerialize, BorshDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,13 +79,27 @@ pub struct Worldview {
     pub deposit_cap: u64,
     /// Smallest mint, in USDC atoms.
     pub min_mint: u64,
-    pub legs: [Leg; LEG_COUNT],
+    pub leg_count: u8,
+    /// The first `leg_count` slots are the legs; the rest are `Leg::EMPTY`.
+    legs: [Leg; MAX_LEGS],
 }
 
 impl Worldview {
     /// Serialized size; checked against borsh in tests.
-    pub const LEN: usize =
-        8 + 1 + 1 + 1 + 1 + 1 + MAX_SYMBOL_LEN + 32 * 5 + 2 + 2 + 8 + 8 + LEG_COUNT * (4 + 32 + 32 + 2 + 1);
+    pub const LEN: usize = 8
+        + 1
+        + 1
+        + 1
+        + 1
+        + 1
+        + MAX_SYMBOL_LEN
+        + 32 * 5
+        + 2
+        + 2
+        + 8
+        + 8
+        + 1
+        + MAX_LEGS * (4 + 32 + 32 + 2 + 1);
 
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -84,10 +115,12 @@ impl Worldview {
         max_slippage_bps: u16,
         deposit_cap: u64,
         min_mint: u64,
-        legs: [Leg; LEG_COUNT],
+        legs: &[Leg],
     ) -> Self {
         let mut padded = [0u8; MAX_SYMBOL_LEN];
         padded[..symbol.len()].copy_from_slice(symbol);
+        let mut slots = [Leg::EMPTY; MAX_LEGS];
+        slots[..legs.len()].copy_from_slice(legs);
         Self {
             discriminator: DISCRIMINATOR,
             version: VERSION,
@@ -105,8 +138,14 @@ impl Worldview {
             max_slippage_bps,
             deposit_cap,
             min_mint,
-            legs,
+            leg_count: legs.len() as u8,
+            legs: slots,
         }
+    }
+
+    /// The worldview's legs.
+    pub fn legs(&self) -> &[Leg] {
+        &self.legs[..self.leg_count as usize]
     }
 
     pub fn symbol(&self) -> &[u8] {
@@ -121,7 +160,10 @@ impl Worldview {
         let data = account.try_borrow_data()?;
         let worldview = Self::deserialize(&mut &data[..])
             .map_err(|_| ProgramError::from(MacroMemesError::InvalidWorldview))?;
-        if worldview.discriminator != DISCRIMINATOR || worldview.version != VERSION {
+        if worldview.discriminator != DISCRIMINATOR
+            || worldview.version != VERSION
+            || worldview.leg_count as usize > MAX_LEGS
+        {
             return Err(MacroMemesError::InvalidWorldview.into());
         }
         Ok(worldview)
@@ -190,8 +232,9 @@ mod tests {
             subaccount: 1,
         };
         let worldview = Worldview::new(
-            b"HAWK", 255, 254, [3; 32], [4; 32], [5; 32], [6; 32], [7; 32], 20_000, 100, 1, 2, [leg; 2],
+            b"HAWK", 255, 254, [3; 32], [4; 32], [5; 32], [6; 32], [7; 32], 20_000, 100, 1, 2, &[leg; 2],
         );
         assert_eq!(borsh::to_vec(&worldview).unwrap().len(), Worldview::LEN);
+        assert_eq!(worldview.legs(), &[leg; 2]);
     }
 }

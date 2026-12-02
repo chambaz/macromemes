@@ -1,4 +1,4 @@
-//! `redeem`: burn shares, close the redeemer's share of each leg, pay out USDC.
+//! `redeem`: burn shares, close the redeemer's share of every leg, pay out USDC.
 //!
 //! Payout: the pro-rata share of the equity (revalued at post-trade marks) minus the redeemer's
 //! own closing costs and Phoenix's withdrawal fee. The remaining holders keep exactly their
@@ -28,15 +28,13 @@ use pinocchio::{ProgramResult, seeds};
 use pinocchio_token::instructions::{Burn, Transfer};
 use pinocchio_token::state::{Mint, TokenAccount};
 
-use crate::cpi::{
-    Authority, Order, Vaults, ember_withdraw, market_order, phoenix_deposit, phoenix_withdraw,
-    transfer_collateral,
-};
+use crate::collateral::{release_isolated, top_up_isolated};
+use crate::cpi::{Authority, Order, Vaults, ember_withdraw, market_order, phoenix_deposit, phoenix_withdraw};
 use crate::error::MacroMemesError;
-use crate::instructions::mint::positions;
-use crate::math::{isolated_target, limit_price_ticks, mark_move_pnl, redeem_close_lots, redeem_payout};
+use crate::instructions::mint::{positions, revalue};
+use crate::math::{limit_price_ticks, redeem_close_lots, redeem_payout};
 use crate::phoenix::MARKET_ACTIVE;
-use crate::state::{ISOLATED_SUBACCOUNT, WORLDVIEW_SEED, Worldview};
+use crate::state::{WORLDVIEW_SEED, Worldview};
 use crate::venue::Venue;
 
 #[derive(BorshSerialize, BorshDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +103,8 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
 
     // Close the redeemer's share of each leg. Rounding down leaves any dust with the holders
     // who stay; the last redeemer closes everything.
-    for ((leg, position), accounts) in worldview.legs.iter().zip(&before).zip(&venue.legs) {
+    for (i, position) in before.iter().enumerate().take(worldview.legs().len()) {
+        let accounts = venue.leg(i);
         let base = position.base_lots.unsigned_abs();
         if base == 0 {
             // Nothing to close: for example a leg Phoenix has settled. Its market's status
@@ -131,7 +130,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         market_order(
             &venue.phoenix,
             &authority,
-            venue.traders.for_leg(leg),
+            venue.traders.for_leg(i),
             accounts.orderbook,
             accounts.spline,
             &order,
@@ -139,20 +138,10 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     }
 
     // Price the payout with the old positions revalued at the new marks.
-    let equity_after = venue.traders.equity(&venue.hawkeye)?;
+    let margins_after = venue.traders.margins(&venue.hawkeye)?;
+    let equity_after = margins_after.equity;
     let after = positions(&venue, &worldview)?;
-    let mut equity_before_post = equity_before;
-    for ((old, new), accounts) in before.iter().zip(&after).zip(&venue.legs) {
-        let pnl = mark_move_pnl(
-            old.base_lots,
-            old.mark_ticks,
-            new.mark_ticks,
-            accounts.market.tick_size,
-        )?;
-        equity_before_post = equity_before_post
-            .checked_add(pnl)
-            .ok_or(MacroMemesError::MathOverflow)?;
-    }
+    let equity_before_post = revalue(&venue, equity_before, &before, &after)?;
     let payout = redeem_payout(params.shares, supply, equity_before_post, equity_after)?;
     if payout == 0 {
         return Err(MacroMemesError::InvalidAmount.into());
@@ -163,29 +152,20 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         return Err(MacroMemesError::RedeemTooSmall.into());
     }
 
-    // The payout comes out of the cross account. Before withdrawing, move collateral from the
-    // isolated account so that after the payout each account still holds its share of the
-    // remaining equity (so neither is left near liquidation), and the cross account can pay.
-    // Phoenix counts no unrealized profit as movable, so the move is capped at what it allows.
-    let isolated_leg = worldview
-        .legs
-        .iter()
-        .find(|leg| leg.subaccount == ISOLATED_SUBACCOUNT);
-    let isolated_after = match (venue.traders.isolated, isolated_leg) {
-        (Some(isolated), Some(leg)) => {
-            let remaining = (i128::from(equity_after) - i128::from(payout)).max(0) as u64;
-            let target = isolated_target(remaining, leg.weight_bps);
-            let margin = venue.hawkeye.margin(isolated)?;
-            let excess = (margin.equity.max(0) as u64).saturating_sub(target);
-            let shortfall = payout.saturating_sub(venue.hawkeye.margin(venue.traders.cross)?.withdrawable);
-            let amount = excess.max(shortfall).min(margin.withdrawable);
-            if amount > 0 {
-                transfer_collateral(&venue.phoenix, &authority, isolated, venue.traders.cross, amount)?;
-            }
-            Some((isolated, target))
-        }
-        _ => None,
-    };
+    // The payout comes out of the cross account. Before withdrawing, return each isolated
+    // account's collateral above its share of the remaining equity, so after the payout every
+    // account still holds its share (none is left near liquidation), and draw any further
+    // shortfall the cross account needs to pay. Phoenix counts no unrealized profit as movable,
+    // so each move is capped at what it allows.
+    let remaining = (i128::from(equity_after) - i128::from(payout)).max(0) as u64;
+    release_isolated(
+        &venue,
+        &authority,
+        worldview.legs(),
+        &margins_after,
+        remaining,
+        payout,
+    )?;
 
     // Withdraw. A queued withdrawal delivers nothing now: fail rather than burn shares for it.
     let collateral_before = TokenAccount::from_account_info(vault_collateral)?.amount();
@@ -206,8 +186,9 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     // The redeemer pays Phoenix's withdrawal fee, whichever way Phoenix takes it: from the
     // amount sent (received < payout) or from the account (equity fell by more than payout).
     // A fee taken from the account is put back, so the remaining holders lose exactly `payout`.
-    let equity_final = venue.traders.equity(&venue.hawkeye)?;
-    let excess = (i128::from(equity_after) - i128::from(equity_final) - i128::from(payout)).max(0) as u64;
+    let margins_final = venue.traders.margins(&venue.hawkeye)?;
+    let excess =
+        (i128::from(equity_after) - i128::from(margins_final.equity) - i128::from(payout)).max(0) as u64;
     if excess > 0 {
         phoenix_deposit(
             &venue.phoenix,
@@ -221,17 +202,9 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     let to_user = received
         .checked_sub(excess)
         .ok_or(MacroMemesError::SlippageExceeded)?;
-    // If the isolated leg lost, it now holds less than its share: top it up from the cross account.
-    if let Some((isolated, target)) = isolated_after {
-        let current = venue.hawkeye.equity(isolated)?.max(0) as u64;
-        if target > current {
-            let movable = venue.hawkeye.margin(venue.traders.cross)?.withdrawable;
-            let amount = (target - current).min(movable);
-            if amount > 0 {
-                transfer_collateral(&venue.phoenix, &authority, venue.traders.cross, isolated, amount)?;
-            }
-        }
-    }
+    // An isolated leg that lost now holds less than its share: top it up from the cross account.
+    // (Redepositing `excess` only adds to the cross account, so the snapshot stays conservative.)
+    top_up_isolated(&venue, &authority, worldview.legs(), &margins_final, remaining)?;
     if to_user == 0 || to_user < params.min_usdc_out {
         return Err(MacroMemesError::SlippageExceeded.into());
     }

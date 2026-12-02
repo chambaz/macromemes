@@ -40,7 +40,7 @@ pub fn target_base_lots(
     Ok(if weight_bps < 0 { -lots } else { lots })
 }
 
-/// Equity the isolated account should hold: its leg's share, so it runs at the worldview's leverage.
+/// Equity an isolated account should hold: its leg's share, so it runs at the worldview's leverage.
 pub fn isolated_target(equity: u64, weight_bps: i16) -> u64 {
     (u128::from(equity) * u128::from(weight_bps.unsigned_abs()) / BPS as u128) as u64
 }

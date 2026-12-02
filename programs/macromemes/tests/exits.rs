@@ -8,11 +8,10 @@ use common::*;
 use macromemes::error::MacroMemesError;
 use macromemes::instructions::update_config::UpdateConfigParams;
 use macromemes::instructions::view_nav::NavView;
-use macromemes::state::{CROSS_SUBACCOUNT, ISOLATED_SUBACCOUNT};
+use macromemes::state::CROSS_SUBACCOUNT;
 use phoenix_rise_litesvm_test::SdkLocalnetContext;
 
 const SYMBOL: &str = "HAWK";
-const MARKETS: [&str; 2] = ["BTC", "ETH"];
 const USDC: u64 = 1_000_000;
 
 #[derive(Clone, Copy)]
@@ -25,19 +24,12 @@ enum Shape {
     ShortCross,
 }
 
-impl Shape {
-    fn isolated(self) -> bool {
-        !matches!(self, Shape::ShortCross)
-    }
-}
-
 struct World {
     context: SdkLocalnetContext,
     alice: Minter,
     bob: Minter,
     alice_shares: u64,
     bob_shares: u64,
-    shape: Shape,
 }
 
 /// Alice and Bob each mint $100.
@@ -62,7 +54,6 @@ fn world(shape: Shape) -> World {
         bob,
         alice_shares: 0,
         bob_shares: 0,
-        shape,
     };
     world.alice_shares = world.mint(true, 100 * USDC);
     world.bob_shares = world.mint(false, 100 * USDC);
@@ -79,15 +70,7 @@ impl World {
         let user = self.user(alice);
         let shares = ata(&user.pubkey, &mint_key(SYMBOL));
         let before = token_balance(&self.context, &shares);
-        let ix = mint_ix(
-            &self.context,
-            SYMBOL,
-            MARKETS,
-            self.shape.isolated(),
-            user,
-            usdc,
-            1,
-        );
+        let ix = mint_ix(&self.context, SYMBOL, user, usdc, 1);
         let name = user.name.clone();
         self.context
             .send_instructions(with_compute_budget(ix), &name, "mint");
@@ -99,15 +82,7 @@ impl World {
         self.context.svm.expire_blockhash();
         let user = self.user(alice);
         let before = token_balance(&self.context, &user.usdc);
-        let ix = redeem_ix(
-            &self.context,
-            SYMBOL,
-            MARKETS,
-            self.shape.isolated(),
-            user,
-            shares,
-            1,
-        );
+        let ix = redeem_ix(&self.context, SYMBOL, user, shares, 1);
         let (name, usdc) = (user.name.clone(), user.usdc);
         match self
             .context
@@ -130,13 +105,13 @@ impl World {
     }
 
     fn nav(&mut self) -> NavView {
-        view_nav(&mut self.context, SYMBOL, self.shape.isolated())
+        view_nav(&mut self.context, SYMBOL)
     }
 
     fn rebalance(&mut self) {
         let keeper = self.context.signer_pubkey("payer");
         self.context.svm.expire_blockhash();
-        let ix = rebalance_ix(&self.context, SYMBOL, MARKETS, self.shape.isolated(), keeper);
+        let ix = rebalance_ix(&self.context, SYMBOL, keeper);
         self.context
             .send_instructions(with_compute_budget(ix), "payer", "rebalance");
     }
@@ -240,7 +215,7 @@ fn redeem_stays_open_while_minting_is_paused() {
     );
     world.context.send_instructions(vec![pause], "payer", "pause");
 
-    let ix = mint_ix(&world.context, SYMBOL, MARKETS, true, &world.alice, 100 * USDC, 1);
+    let ix = mint_ix(&world.context, SYMBOL, &world.alice, 100 * USDC, 1);
     let name = world.alice.name.clone();
     assert_eq!(
         expect_custom_error(&mut world.context, with_compute_budget(ix), &name),
@@ -259,7 +234,7 @@ fn a_holder_worth_less_than_one_lot_can_exit() {
     let before = world.nav();
 
     world.context.svm.expire_blockhash();
-    let ix = redeem_ix(&world.context, SYMBOL, MARKETS, true, &carol, dust, 1);
+    let ix = redeem_ix(&world.context, SYMBOL, &carol, dust, 1);
     world
         .context
         .send_instructions(with_compute_budget(ix), &carol.name, "dust redeem");
@@ -304,15 +279,7 @@ fn a_large_redeem_leaves_both_accounts_at_target_leverage() {
 fn a_partial_redeem_below_the_minimum_is_rejected() {
     let mut world = world(Shape::ShortIsolated);
     // About $1 of Alice's $100: below the $10 minimum, and not her whole balance.
-    let ix = redeem_ix(
-        &world.context,
-        SYMBOL,
-        MARKETS,
-        true,
-        &world.alice,
-        world.alice_shares / 100,
-        0,
-    );
+    let ix = redeem_ix(&world.context, SYMBOL, &world.alice, world.alice_shares / 100, 0);
     let name = world.alice.name.clone();
     assert_eq!(
         expect_custom_error(&mut world.context, with_compute_budget(ix), &name),

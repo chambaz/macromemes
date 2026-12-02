@@ -3,7 +3,7 @@ mod common;
 use borsh::BorshDeserialize;
 use common::*;
 use macromemes::error::MacroMemesError;
-use macromemes::state::{CROSS_SUBACCOUNT, ISOLATED_SUBACCOUNT, Worldview};
+use macromemes::state::{CROSS_SUBACCOUNT, Worldview};
 use phoenix_rise::ix::constants::PHOENIX_PROGRAM_ID;
 
 const SYMBOL: &str = "HAWK";
@@ -47,7 +47,7 @@ fn initializes_cross_only_worldview() {
             "vault owned by the worldview PDA"
         );
     }
-    assert_eq!(worldview.legs, legs);
+    assert_eq!(worldview.legs(), &legs[..]);
     assert_eq!(worldview.leverage_bps, 20_000);
     assert!(!worldview.paused);
 
@@ -126,7 +126,26 @@ fn rejects_invalid_config() {
     cases.push((p, MacroMemesError::InvalidLegs));
 
     let mut p = params(SYMBOL, admin, good);
-    p.legs[0].subaccount = 7;
+    p.legs[0].subaccount = 7; // isolated subaccounts are 1..=6
+    cases.push((p, MacroMemesError::InvalidLegs));
+
+    let mut p = params(SYMBOL, admin, good);
+    p.legs.clear(); // no legs
+    cases.push((p, MacroMemesError::InvalidLegs));
+
+    let mut p = params(SYMBOL, admin, good);
+    p.legs = (0..7)
+        .map(|i| macromemes::state::Leg {
+            asset_id: 100 + i,
+            weight_bps: if i == 0 { 4_000 } else { 1_000 },
+            ..good[0]
+        })
+        .collect(); // seven legs, more than the six a worldview holds
+    cases.push((p, MacroMemesError::InvalidLegs));
+
+    let mut p = params(SYMBOL, admin, good);
+    p.legs[1].weight_bps = 0; // a zero-weight leg
+    p.legs[0].weight_bps = 10_000;
     cases.push((p, MacroMemesError::InvalidLegs));
 
     let mut p = params(SYMBOL, admin, good);

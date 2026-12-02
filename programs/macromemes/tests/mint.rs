@@ -2,10 +2,10 @@ mod common;
 
 use common::*;
 use macromemes::error::MacroMemesError;
-use macromemes::state::{CROSS_SUBACCOUNT, ISOLATED_SUBACCOUNT};
+use macromemes::state::CROSS_SUBACCOUNT;
+use phoenix_rise_litesvm_test::parse_pubkey;
 
 const SYMBOL: &str = "HAWK";
-const MARKETS: [&str; 2] = ["BTC", "ETH"];
 const USDC: u64 = 1_000_000;
 
 /// HAWK-shaped worldview on fixture markets: short BTC 80%, short ETH 20%, 2x.
@@ -23,15 +23,10 @@ fn hawk(context: &mut phoenix_rise_litesvm_test::SdkLocalnetContext, isolated: b
     prime_markets(context);
 }
 
-fn mint(
-    context: &mut phoenix_rise_litesvm_test::SdkLocalnetContext,
-    user: &Minter,
-    usdc_in: u64,
-    isolated: bool,
-) -> u64 {
+fn mint(context: &mut phoenix_rise_litesvm_test::SdkLocalnetContext, user: &Minter, usdc_in: u64) -> u64 {
     let shares_account = ata(&user.pubkey, &mint_key(SYMBOL));
     let before = token_balance(context, &shares_account);
-    let ix = mint_ix(context, SYMBOL, MARKETS, isolated, user, usdc_in, 1);
+    let ix = mint_ix(context, SYMBOL, user, usdc_in, 1);
     let meta = context.send_instructions_with_metadata(with_compute_budget(ix), &user.name, "mint");
     eprintln!("mint compute units: {}", meta.compute_units_consumed);
     token_balance(context, &shares_account) - before
@@ -44,7 +39,7 @@ fn first_mint_opens_both_legs_and_prices_shares_at_one_dollar() {
     let user = minter(&mut context, "taker0", SYMBOL, 1_000 * USDC);
     let usdc_before = token_balance(&context, &user.usdc);
 
-    let shares = mint(&mut context, &user, 100 * USDC, false);
+    let shares = mint(&mut context, &user, 100 * USDC);
 
     assert_eq!(usdc_before - token_balance(&context, &user.usdc), 100 * USDC);
     // The minter pays their own fills: the fixture's best bids sit 0.5% (BTC) and 0.43% (ETH)
@@ -55,14 +50,15 @@ fn first_mint_opens_both_legs_and_prices_shares_at_one_dollar() {
         (shares as f64 - expected).abs() / expected < 0.000_5,
         "shares {shares}, expected {expected}"
     );
-    let nav = view_nav(&mut context, SYMBOL, false);
+    let nav = view_nav(&mut context, SYMBOL);
     assert_eq!(nav.supply, shares);
     assert_eq!(
         nav.equity as u64, shares,
         "first mint: one share per quote lot of equity"
     );
     // Both legs short, BTC about 4x ETH in notional, gross about 2x equity.
-    let [btc, eth] = nav.legs;
+    let [btc, eth, ..] = nav.legs;
+    assert_eq!(nav.leg_count, 2);
     assert!(btc.base_lots < 0 && eth.base_lots < 0);
     let gross = (btc.value.abs() + eth.value.abs()) as f64;
     assert!(
@@ -84,10 +80,10 @@ fn second_mint_is_pro_rata() {
     let first = minter(&mut context, "taker0", SYMBOL, 1_000 * USDC);
     let second = minter(&mut context, "taker1", SYMBOL, 1_000 * USDC);
 
-    let shares_1 = mint(&mut context, &first, 100 * USDC, false);
-    let nav_1 = view_nav(&mut context, SYMBOL, false);
-    let shares_2 = mint(&mut context, &second, 50 * USDC, false);
-    let nav_2 = view_nav(&mut context, SYMBOL, false);
+    let shares_1 = mint(&mut context, &first, 100 * USDC);
+    let nav_1 = view_nav(&mut context, SYMBOL);
+    let shares_2 = mint(&mut context, &second, 50 * USDC);
+    let nav_2 = view_nav(&mut context, SYMBOL);
 
     // The second minter's shares match the equity they added, at the same price per share.
     let added = (nav_2.equity - nav_1.equity) as f64;
@@ -107,9 +103,9 @@ fn isolated_leg_holds_its_position_and_collateral() {
     let mut context = setup();
     hawk(&mut context, true);
     let user = minter(&mut context, "taker0", SYMBOL, 1_000 * USDC);
-    let shares = mint(&mut context, &user, 100 * USDC, true);
+    let shares = mint(&mut context, &user, 100 * USDC);
 
-    let nav = view_nav(&mut context, SYMBOL, true);
+    let nav = view_nav(&mut context, SYMBOL);
     assert_eq!(nav.equity as u64, shares);
     assert!(nav.legs[0].base_lots < 0 && nav.legs[1].base_lots < 0);
 }
@@ -119,7 +115,7 @@ fn enforces_min_shares_out() {
     let mut context = setup();
     hawk(&mut context, false);
     let user = minter(&mut context, "taker0", SYMBOL, 1_000 * USDC);
-    let ix = mint_ix(&context, SYMBOL, MARKETS, false, &user, 100 * USDC, 100 * USDC);
+    let ix = mint_ix(&context, SYMBOL, &user, 100 * USDC, 100 * USDC);
     assert_eq!(
         expect_custom_error(&mut context, with_compute_budget(ix), &user.name),
         MacroMemesError::SlippageExceeded as u32
@@ -132,13 +128,13 @@ fn enforces_min_mint_and_deposit_cap() {
     hawk(&mut context, false);
     let user = minter(&mut context, "taker0", SYMBOL, 10_000 * USDC);
 
-    let ix = mint_ix(&context, SYMBOL, MARKETS, false, &user, 5 * USDC, 1);
+    let ix = mint_ix(&context, SYMBOL, &user, 5 * USDC, 1);
     assert_eq!(
         expect_custom_error(&mut context, with_compute_budget(ix), &user.name),
         MacroMemesError::InvalidAmount as u32
     );
 
-    let ix = mint_ix(&context, SYMBOL, MARKETS, false, &user, 5_001 * USDC, 1);
+    let ix = mint_ix(&context, SYMBOL, &user, 5_001 * USDC, 1);
     assert_eq!(
         expect_custom_error(&mut context, with_compute_budget(ix), &user.name),
         MacroMemesError::DepositCapExceeded as u32
@@ -150,8 +146,16 @@ fn rejects_an_orderbook_that_is_not_the_legs() {
     let mut context = setup();
     hawk(&mut context, false);
     let user = minter(&mut context, "taker0", SYMBOL, 1_000 * USDC);
-    // Swap in SOL's book for ETH's.
-    let ix = mint_ix(&context, SYMBOL, ["BTC", "SOL"], false, &user, 100 * USDC, 1);
+    // Swap in SOL's book for ETH's (the second leg's orderbook comes after the first leg's pair).
+    let mut ix = mint_ix(&context, SYMBOL, &user, 100 * USDC, 1);
+    let sol = context.market("SOL");
+    let eth_book = ix
+        .accounts
+        .iter()
+        .position(|meta| meta.pubkey == key(worldview_legs(&context, SYMBOL)[1].orderbook))
+        .unwrap();
+    ix.accounts[eth_book].pubkey = parse_pubkey(&sol.orderbook).unwrap();
+    ix.accounts[eth_book + 1].pubkey = parse_pubkey(&sol.spline).unwrap();
     assert_eq!(
         expect_custom_error(&mut context, with_compute_budget(ix), &user.name),
         MacroMemesError::InvalidAccount as u32

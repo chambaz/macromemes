@@ -9,9 +9,9 @@
 //! 4. phoenix_global_config
 //! 5. perp_asset_map
 //! 6. cross_trader
-//! 7. isolated_trader   only if a leg uses the isolated subaccount
 //!
-//! Then the global_trader_index and active_trader_buffer accounts (counts in data).
+//! Then one trader account per isolated leg, in leg order; then the global_trader_index and
+//! active_trader_buffer accounts (counts in data).
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use pinocchio::ProgramResult;
@@ -22,7 +22,7 @@ use pinocchio_token::state::Mint;
 
 use crate::error::MacroMemesError;
 use crate::phoenix::{Hawkeye, Traders};
-use crate::state::{ISOLATED_SUBACCOUNT, LEG_COUNT, Worldview};
+use crate::state::{MAX_LEGS, Worldview};
 
 #[derive(BorshSerialize, BorshDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ViewNavParams {
@@ -42,7 +42,9 @@ pub struct NavView {
     /// Phoenix quote lots.
     pub equity: i64,
     pub supply: u64,
-    pub legs: [LegView; LEG_COUNT],
+    pub leg_count: u8,
+    /// The first `leg_count` entries, in leg order.
+    pub legs: [LegView; MAX_LEGS],
 }
 
 pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
@@ -65,15 +67,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     if share_mint.key() != &worldview.share_mint {
         return Err(MacroMemesError::InvalidAccount.into());
     }
-    let has_isolated = worldview
-        .legs
-        .iter()
-        .any(|leg| leg.subaccount == ISOLATED_SUBACCOUNT);
-    let (isolated, rest) = match (has_isolated, rest) {
-        (true, [isolated, rest @ ..]) => (Some(isolated), rest),
-        (false, rest) => (None, rest),
-        _ => return Err(ProgramError::NotEnoughAccountKeys),
-    };
+    let (traders, rest) = Traders::parse(worldview_account.key(), worldview.legs(), cross, rest)?;
     let gti = params.global_trader_index_count as usize;
     if rest.len() != gti + params.active_trader_buffer_count as usize {
         return Err(ProgramError::NotEnoughAccountKeys);
@@ -87,16 +81,15 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         active_trader_buffer: &rest[gti..],
     };
     hawkeye.validate()?;
-    let traders = Traders { cross, isolated };
-    traders.validate(worldview_account.key(), &worldview.legs)?;
 
     let mut view = NavView {
         equity: traders.equity(&hawkeye)?,
         supply: Mint::from_account_info(share_mint)?.supply(),
-        legs: [LegView::default(); LEG_COUNT],
+        leg_count: worldview.leg_count,
+        legs: [LegView::default(); MAX_LEGS],
     };
-    for (leg, out) in worldview.legs.iter().zip(view.legs.iter_mut()) {
-        let position = hawkeye.position(traders.for_leg(leg), leg.asset_id)?;
+    for (i, (leg, out)) in worldview.legs().iter().zip(view.legs.iter_mut()).enumerate() {
+        let position = hawkeye.position(traders.for_leg(i), leg.asset_id)?;
         *out = LegView {
             base_lots: position.base_lots,
             mark_ticks: position.mark_ticks,

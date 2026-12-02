@@ -8,7 +8,7 @@ use borsh::BorshSerialize;
 use macromemes::instructions::initialize::InitializeParams;
 use macromemes::instructions::view_nav::{NavView, ViewNavParams};
 use macromemes::state::{
-    CROSS_SUBACCOUNT, ISOLATED_SUBACCOUNT, Leg, mint_address, phoenix_trader_address, worldview_address,
+    CROSS_SUBACCOUNT, Leg, Worldview, mint_address, phoenix_trader_address, worldview_address,
 };
 use phoenix_rise::ix::HAWKEYE_PROGRAM_ID;
 use phoenix_rise::ix::constants::{
@@ -24,6 +24,9 @@ use solana_instruction::error::InstructionError;
 use solana_instruction::{AccountMeta, Instruction};
 use solana_pubkey::Pubkey;
 use solana_transaction_error::TransactionError;
+
+/// The first isolated subaccount: tests with one isolated leg use it.
+pub const ISOLATED_SUBACCOUNT: u8 = 1;
 
 /// Fixture market asset ids, in fixture order.
 pub const BTC: u32 = 0;
@@ -229,7 +232,7 @@ pub fn leg(
     }
 }
 
-pub fn params(symbol: &str, keeper: Pubkey, legs: [Leg; 2]) -> InitializeParams {
+pub fn params(symbol: &str, keeper: Pubkey, legs: impl Into<Vec<Leg>>) -> InitializeParams {
     InitializeParams {
         symbol: symbol.as_bytes().to_vec(),
         keeper: keeper.to_bytes(),
@@ -237,7 +240,7 @@ pub fn params(symbol: &str, keeper: Pubkey, legs: [Leg; 2]) -> InitializeParams 
         max_slippage_bps: 100,
         deposit_cap: 5_000_000_000,
         min_mint: 10_000_000,
-        legs,
+        legs: legs.into(),
         global_trader_index_count: 0,
     }
 }
@@ -261,11 +264,7 @@ pub fn initialize_ix(
         AccountMeta::new_readonly(ASSOCIATED_TOKEN_PROGRAM_ID, false),
         AccountMeta::new_readonly(program_data_key(), false),
     ];
-    if params
-        .legs
-        .iter()
-        .any(|leg| leg.subaccount == ISOLATED_SUBACCOUNT)
-    {
+    if params.legs.iter().any(Leg::is_isolated) {
         let gti = parse_pubkeys(&context.fixture.addresses.global_trader_index);
         params.global_trader_index_count = gti.len() as u8;
         accounts.extend([
@@ -273,8 +272,8 @@ pub fn initialize_ix(
             AccountMeta::new_readonly(*PHOENIX_LOG_AUTHORITY, false),
             AccountMeta::new(*PHOENIX_GLOBAL_CONFIGURATION, false),
             AccountMeta::new(trader_key(&symbol, CROSS_SUBACCOUNT), false),
-            AccountMeta::new(trader_key(&symbol, ISOLATED_SUBACCOUNT), false),
         ]);
+        accounts.extend(isolated_trader_metas(&symbol, &params.legs, true));
         accounts.extend(gti.into_iter().map(|k| AccountMeta::new(k, false)));
     }
     program_ix(macromemes::tag::INITIALIZE_WORLDVIEW, &params, accounts)
@@ -330,7 +329,30 @@ pub fn index_counts(context: &SdkLocalnetContext) -> (u8, u8) {
     )
 }
 
-pub fn view_nav_ix(context: &SdkLocalnetContext, symbol: &str, isolated: bool) -> Instruction {
+/// The worldview's legs, read from its account, as a client would.
+pub fn worldview_legs(context: &SdkLocalnetContext, symbol: &str) -> Vec<Leg> {
+    let data = context.account_data(&worldview_key(symbol));
+    let worldview =
+        <Worldview as borsh::BorshDeserialize>::deserialize(&mut &data[..]).expect("worldview account");
+    worldview.legs().to_vec()
+}
+
+/// One trader account per isolated leg, in leg order.
+pub fn isolated_trader_metas(symbol: &str, legs: &[Leg], writable: bool) -> Vec<AccountMeta> {
+    legs.iter()
+        .filter(|leg| leg.is_isolated())
+        .map(|leg| {
+            let key = trader_key(symbol, leg.subaccount);
+            if writable {
+                AccountMeta::new(key, false)
+            } else {
+                AccountMeta::new_readonly(key, false)
+            }
+        })
+        .collect()
+}
+
+pub fn view_nav_ix(context: &SdkLocalnetContext, symbol: &str) -> Instruction {
     let (gti, atb) = index_counts(context);
     let mut accounts = vec![
         AccountMeta::new_readonly(worldview_key(symbol), false),
@@ -341,12 +363,11 @@ pub fn view_nav_ix(context: &SdkLocalnetContext, symbol: &str, isolated: bool) -
         trader_key(symbol, CROSS_SUBACCOUNT),
         false,
     ));
-    if isolated {
-        accounts.push(AccountMeta::new_readonly(
-            trader_key(symbol, ISOLATED_SUBACCOUNT),
-            false,
-        ));
-    }
+    accounts.extend(isolated_trader_metas(
+        symbol,
+        &worldview_legs(context, symbol),
+        false,
+    ));
     accounts.extend(index_and_buffer_metas(context));
     program_ix(
         macromemes::tag::VIEW_NAV,
@@ -358,14 +379,14 @@ pub fn view_nav_ix(context: &SdkLocalnetContext, symbol: &str, isolated: bool) -
     )
 }
 
-pub fn view_nav(context: &mut SdkLocalnetContext, symbol: &str, isolated: bool) -> NavView {
-    let ix = view_nav_ix(context, symbol, isolated);
+pub fn view_nav(context: &mut SdkLocalnetContext, symbol: &str) -> NavView {
+    let ix = view_nav_ix(context, symbol);
     let meta = context.send_instructions_with_metadata(vec![ix], "payer", "view-nav");
     borsh::BorshDeserialize::deserialize(&mut &meta.return_data.data[..]).expect("NavView return data")
 }
 
 /// Registers the cross trader and initializes a worldview with the given legs.
-pub fn create_worldview(context: &mut SdkLocalnetContext, symbol: &str, legs: [Leg; 2]) {
+pub fn create_worldview(context: &mut SdkLocalnetContext, symbol: &str, legs: impl Into<Vec<Leg>>) {
     register_cross_trader(context, symbol);
     let admin = context.signer_pubkey("payer");
     let ix = initialize_ix(context, admin, params(symbol, admin, legs));
@@ -379,13 +400,9 @@ pub fn prime_markets(context: &mut SdkLocalnetContext) {
     context.send_fixture_transaction("orderbookPlaceLevels");
 }
 
-/// Venue accounts in the order `venue.rs` expects. `markets` are the two legs' fixture symbols.
-pub fn venue_metas(
-    context: &SdkLocalnetContext,
-    symbol: &str,
-    markets: [&str; 2],
-    isolated: bool,
-) -> Vec<AccountMeta> {
+/// Venue accounts in the order `venue.rs` expects, from the worldview's legs.
+pub fn venue_metas(context: &SdkLocalnetContext, symbol: &str) -> Vec<AccountMeta> {
+    let legs = worldview_legs(context, symbol);
     let addresses = &context.fixture.addresses;
     let mut accounts = vec![
         AccountMeta::new_readonly(SPL_TOKEN_PROGRAM_ID, false),
@@ -402,13 +419,10 @@ pub fn venue_metas(
         AccountMeta::new_readonly(HAWKEYE_PROGRAM_ID, false),
         AccountMeta::new(trader_key(symbol, CROSS_SUBACCOUNT), false),
     ];
-    if isolated {
-        accounts.push(AccountMeta::new(trader_key(symbol, ISOLATED_SUBACCOUNT), false));
-    }
-    for market in markets {
-        let market = context.market(market);
-        accounts.push(AccountMeta::new(parse_pubkey(&market.orderbook).unwrap(), false));
-        accounts.push(AccountMeta::new(parse_pubkey(&market.spline).unwrap(), false));
+    accounts.extend(isolated_trader_metas(symbol, &legs, true));
+    for leg in &legs {
+        accounts.push(AccountMeta::new(key(leg.orderbook), false));
+        accounts.push(AccountMeta::new(key(leg.spline), false));
     }
     accounts.extend(index_and_buffer_metas(context));
     accounts
@@ -454,8 +468,6 @@ pub fn minter(context: &mut SdkLocalnetContext, name: &'static str, symbol: &str
 pub fn mint_ix(
     context: &SdkLocalnetContext,
     symbol: &str,
-    markets: [&str; 2],
-    isolated: bool,
     user: &Minter,
     usdc_in: u64,
     min_shares_out: u64,
@@ -470,7 +482,7 @@ pub fn mint_ix(
         AccountMeta::new(vault_usdc_key(context, symbol), false),
         AccountMeta::new(vault_collateral_key(context, symbol), false),
     ];
-    accounts.extend(venue_metas(context, symbol, markets, isolated));
+    accounts.extend(venue_metas(context, symbol));
     program_ix(
         macromemes::tag::MINT,
         &macromemes::instructions::mint::MintParams {
@@ -497,8 +509,6 @@ pub fn token_balance(context: &SdkLocalnetContext, account: &Pubkey) -> u64 {
 pub fn redeem_ix(
     context: &SdkLocalnetContext,
     symbol: &str,
-    markets: [&str; 2],
-    isolated: bool,
     user: &Minter,
     shares: u64,
     min_usdc_out: u64,
@@ -517,7 +527,7 @@ pub fn redeem_ix(
             false,
         ),
     ];
-    accounts.extend(venue_metas(context, symbol, markets, isolated));
+    accounts.extend(venue_metas(context, symbol));
     program_ix(
         macromemes::tag::REDEEM,
         &macromemes::instructions::redeem::RedeemParams {
@@ -538,19 +548,13 @@ pub fn pass_deposit_cooldown(context: &mut SdkLocalnetContext) {
     prime_markets(context);
 }
 
-pub fn rebalance_ix(
-    context: &SdkLocalnetContext,
-    symbol: &str,
-    markets: [&str; 2],
-    isolated: bool,
-    keeper: Pubkey,
-) -> Instruction {
+pub fn rebalance_ix(context: &SdkLocalnetContext, symbol: &str, keeper: Pubkey) -> Instruction {
     let (gti, atb) = index_counts(context);
     let mut accounts = vec![
         AccountMeta::new_readonly(keeper, true),
         AccountMeta::new_readonly(worldview_key(symbol), false),
     ];
-    accounts.extend(venue_metas(context, symbol, markets, isolated));
+    accounts.extend(venue_metas(context, symbol));
     program_ix(
         macromemes::tag::REBALANCE,
         &macromemes::instructions::rebalance::RebalanceParams {

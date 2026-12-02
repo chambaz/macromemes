@@ -1,5 +1,5 @@
-//! `initialize_worldview`: create the worldview state, its share mint and, for a commodity leg,
-//! the isolated Phoenix subaccount.
+//! `initialize_worldview`: create the worldview state, its share mint and, for each isolated
+//! leg, its own isolated Phoenix subaccount.
 //!
 //! Precondition: the worldview PDA's cross-margin Phoenix trader account (subaccount 0) already
 //! exists. On mainnet it is created by Phoenix's onboarding API, which must co-sign.
@@ -17,13 +17,13 @@
 //! 9. associated_token_program
 //! 10. program_data     this program's ProgramData account: the admin must be its upgrade authority
 //!
-//! Only when a leg uses the isolated subaccount:
+//! Only when a leg is isolated:
 //! 11. phoenix_program
 //! 12. phoenix_log_authority
 //! 13. phoenix_global_config
 //! 14. cross_trader     Phoenix trader PDA, subaccount 0 (must exist)
-//! 15. isolated_trader  writable: Phoenix trader PDA, subaccount 1
-//! 16.. global_trader_index accounts (count in params)
+//! Then one isolated trader PDA (writable) per isolated leg, in leg order, at that leg's
+//! subaccount; then the global_trader_index accounts (count in params).
 //!
 //! Only the upgrade authority can initialize: otherwise anyone could claim a symbol (and an
 //! already-onboarded worldview PDA) before the team does.
@@ -41,7 +41,7 @@ use pinocchio_token::state::Mint;
 use crate::accounts::{create_associated_token_account, create_pda_account};
 use crate::error::MacroMemesError;
 use crate::state::{
-    ASSOCIATED_TOKEN_PROGRAM_ID, BPS, CROSS_SUBACCOUNT, ISOLATED_SUBACCOUNT, LEG_COUNT, Leg,
+    ASSOCIATED_TOKEN_PROGRAM_ID, BPS, CROSS_SUBACCOUNT, Leg, MAX_ISOLATED_SUBACCOUNT, MAX_LEGS,
     MAX_LEVERAGE_BPS, MAX_SLIPPAGE_BPS, MAX_SYMBOL_LEN, MINT_SEED, SHARE_DECIMALS, WORLDVIEW_SEED, Worldview,
     associated_token_address, mint_address, phoenix_trader_address, worldview_address,
 };
@@ -56,7 +56,8 @@ pub struct InitializeParams {
     pub max_slippage_bps: u16,
     pub deposit_cap: u64,
     pub min_mint: u64,
-    pub legs: [Leg; LEG_COUNT],
+    /// 1 to `MAX_LEGS` legs.
+    pub legs: Vec<Leg>,
     pub global_trader_index_count: u8,
 }
 
@@ -149,20 +150,17 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         params.max_slippage_bps,
         params.deposit_cap,
         params.min_mint,
-        params.legs,
+        &params.legs,
     )
     .store(worldview)?;
 
-    if params
-        .legs
-        .iter()
-        .any(|leg| leg.subaccount == ISOLATED_SUBACCOUNT)
-    {
-        register_isolated_subaccount(
+    if params.legs.iter().any(Leg::is_isolated) {
+        register_isolated_subaccounts(
             admin,
             worldview,
             system_program,
             rest,
+            &params.legs,
             params.global_trader_index_count as usize,
             &worldview_signer,
         )?;
@@ -186,33 +184,39 @@ fn validate_params(params: &InitializeParams) -> ProgramResult {
     if params.max_slippage_bps == 0 || params.max_slippage_bps > MAX_SLIPPAGE_BPS {
         return Err(MacroMemesError::InvalidSlippage.into());
     }
-    let [a, b] = &params.legs;
-    let weights = i64::from(a.weight_bps).abs() + i64::from(b.weight_bps).abs();
-    let valid_subaccount = |leg: &Leg| matches!(leg.subaccount, CROSS_SUBACCOUNT | ISOLATED_SUBACCOUNT);
-    // An isolated account holds one position, so at most one leg may use it.
-    let isolated_legs = params
-        .legs
-        .iter()
-        .filter(|leg| leg.subaccount == ISOLATED_SUBACCOUNT)
-        .count();
-    if a.weight_bps == 0
-        || b.weight_bps == 0
-        || weights != BPS
-        || a.asset_id == b.asset_id
-        || !valid_subaccount(a)
-        || !valid_subaccount(b)
-        || isolated_legs > 1
-    {
+    let legs = &params.legs;
+    if legs.is_empty() || legs.len() > MAX_LEGS {
+        return Err(MacroMemesError::InvalidLegs.into());
+    }
+    let mut weights = 0i64;
+    for (i, leg) in legs.iter().enumerate() {
+        let earlier = &legs[..i];
+        // A Phoenix isolated account holds exactly one position, so each isolated leg has its own.
+        let valid_subaccount = leg.subaccount == CROSS_SUBACCOUNT
+            || (leg.subaccount <= MAX_ISOLATED_SUBACCOUNT
+                && earlier.iter().all(|other| other.subaccount != leg.subaccount));
+        if leg.weight_bps == 0
+            || !valid_subaccount
+            || earlier.iter().any(|other| other.asset_id == leg.asset_id)
+        {
+            return Err(MacroMemesError::InvalidLegs.into());
+        }
+        weights += i64::from(leg.weight_bps).abs();
+    }
+    if weights != BPS {
         return Err(MacroMemesError::InvalidLegs.into());
     }
     Ok(())
 }
 
-fn register_isolated_subaccount(
+/// Registers each isolated leg's Phoenix subaccount and copies the cross account's capabilities
+/// (trading, deposit, withdraw) to it.
+fn register_isolated_subaccounts(
     admin: &AccountInfo,
     worldview: &AccountInfo,
     system_program: &AccountInfo,
     accounts: &[AccountInfo],
+    legs: &[Leg],
     global_trader_index_count: usize,
     worldview_signer: &[Signer],
 ) -> ProgramResult {
@@ -221,28 +225,67 @@ fn register_isolated_subaccount(
         log_authority,
         global_config,
         cross_trader,
-        isolated_trader,
         rest @ ..,
     ] = accounts
     else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    if rest.len() != global_trader_index_count {
+    let isolated_count = legs.iter().filter(|leg| leg.is_isolated()).count();
+    if rest.len() != isolated_count + global_trader_index_count {
         return Err(ProgramError::NotEnoughAccountKeys);
     }
+    let (isolated_traders, global_trader_index) = rest.split_at(isolated_count);
     if phoenix_program.key() != &ix::PHOENIX_PROGRAM_ID.to_bytes() {
         return Err(MacroMemesError::InvalidProgram.into());
     }
-    if cross_trader.key() != &phoenix_trader_address(worldview.key(), CROSS_SUBACCOUNT)
-        || isolated_trader.key() != &phoenix_trader_address(worldview.key(), ISOLATED_SUBACCOUNT)
-    {
+    if cross_trader.key() != &phoenix_trader_address(worldview.key(), CROSS_SUBACCOUNT) {
         return Err(MacroMemesError::InvalidAccount.into());
     }
     if cross_trader.data_is_empty() || !cross_trader.is_owned_by(&ix::PHOENIX_PROGRAM_ID.to_bytes()) {
         return Err(MacroMemesError::MissingTraderAccount.into());
     }
 
-    let mut register_scratch = ix::cpi::CpiScratch::<
+    for (leg, isolated_trader) in legs.iter().filter(|leg| leg.is_isolated()).zip(isolated_traders) {
+        if isolated_trader.key() != &phoenix_trader_address(worldview.key(), leg.subaccount) {
+            return Err(MacroMemesError::InvalidAccount.into());
+        }
+        register_subaccount(
+            admin,
+            worldview,
+            system_program,
+            phoenix_program,
+            log_authority,
+            global_config,
+            isolated_trader,
+            leg.subaccount,
+        )?;
+        sync_subaccount(
+            worldview,
+            phoenix_program,
+            log_authority,
+            global_config,
+            cross_trader,
+            isolated_trader,
+            global_trader_index,
+            worldview_signer,
+        )?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn register_subaccount(
+    admin: &AccountInfo,
+    worldview: &AccountInfo,
+    system_program: &AccountInfo,
+    phoenix_program: &AccountInfo,
+    log_authority: &AccountInfo,
+    global_config: &AccountInfo,
+    trader_account: &AccountInfo,
+    subaccount: u8,
+) -> ProgramResult {
+    let mut scratch = ix::cpi::CpiScratch::<
         { ix::cpi::phoenix::RegisterTrader::ACCOUNT_COUNT },
         { ix::cpi::phoenix::RegisterTrader::DATA_LEN },
     >::new(phoenix_program);
@@ -252,7 +295,7 @@ fn register_isolated_subaccount(
         global_config,
         payer: admin,
         trader: worldview,
-        trader_account: isolated_trader,
+        trader_account,
         system_program,
     }
     .invoke(
@@ -261,13 +304,25 @@ fn register_isolated_subaccount(
             max_positions: 1,
             trader_preference_bits: 0,
             trader_pda_index: 0,
-            subaccount_index: ISOLATED_SUBACCOUNT,
+            subaccount_index: subaccount,
         },
-        &mut register_scratch,
-    )?;
+        &mut scratch,
+    )
+}
 
-    // Copies the cross account's capabilities (trading, deposit, withdraw) to the isolated account.
-    let mut sync_scratch = ix::cpi::CpiScratch::<
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn sync_subaccount(
+    worldview: &AccountInfo,
+    phoenix_program: &AccountInfo,
+    log_authority: &AccountInfo,
+    global_config: &AccountInfo,
+    cross_trader: &AccountInfo,
+    isolated_trader: &AccountInfo,
+    global_trader_index: &[AccountInfo],
+    worldview_signer: &[Signer],
+) -> ProgramResult {
+    let mut scratch = ix::cpi::CpiScratch::<
         { crate::MAX_CPI_ACCOUNTS },
         { ix::cpi::phoenix::SyncParentToChild::DATA_LEN },
     >::new(phoenix_program);
@@ -278,12 +333,12 @@ fn register_isolated_subaccount(
         trader_wallet: worldview,
         parent_trader_account: cross_trader,
         child_trader_account: isolated_trader,
-        global_trader_index: rest,
+        global_trader_index,
     }
     .invoke_signed(
         ix::cpi::phoenix::SyncParentToChildArgs,
         worldview_signer,
-        &mut sync_scratch,
+        &mut scratch,
     )
 }
 
