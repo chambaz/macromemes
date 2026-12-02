@@ -25,3 +25,8 @@ export function formatChange(fraction: number, digits = 2) {
 export function shortAddress(address: string) {
   return `${address.slice(0, 4)}…${address.slice(-4)}`
 }
+
+/** An unsigned percentage, for example "0.26%". */
+export function formatPercent(fraction: number, digits = 2) {
+  return `${(fraction * 100).toFixed(digits)}%`
+}

@@ -25,8 +25,9 @@ export default async function Home() {
       </div>
 
       <p className="mt-6 max-w-prose text-sm text-pretty text-muted-foreground">
-        All moves are at 2x. 24h is live from Phoenix; 1 month comes from the reference prices the perps track, before
-        funding. Rivals move exactly opposite each day, but daily moves compound, so over a month their results differ.
+        All moves are at 2x. 24h is live from Phoenix; 7 days and 1 month come from the reference prices the perps track,
+        before funding. Rivals move exactly opposite each day, but daily moves compound, so over weeks their results
+        differ.
         Funding is the average a week over the last 7 days on Phoenix: when one rival pays, the other earns the same.
       </p>
     </div>
