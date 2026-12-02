@@ -16,8 +16,9 @@ export function formatAmount(value: number) {
 
 /** A signed percentage, for example "+1.24%". */
 export function formatChange(fraction: number, digits = 2) {
-  const percent = (fraction * 100).toFixed(digits)
-  return fraction > 0 ? `+${percent}%` : `${percent}%`
+  // Rounding first turns a tiny negative into -0, which prints as "0.00", not "-0.00".
+  const rounded = Number((fraction * 100).toFixed(digits))
+  return rounded > 0 ? `+${rounded.toFixed(digits)}%` : `${rounded.toFixed(digits)}%`
 }
 
 /** Short form of a wallet address, for example "5yxq…og7gN". */

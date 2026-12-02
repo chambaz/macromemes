@@ -12,8 +12,8 @@
   --font-heading: var(--font-geist-sans);
   --font-display: var(--font-mona-sans);
   --font-display--font-variation-settings: "wdth" 125;
-  --color-easy: var(--easy);
-  --color-hard: var(--hard);
+  --color-side-a: var(--side-a);
+  --color-side-b: var(--side-b);
   --color-up: var(--up);
   --color-down: var(--down);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -73,8 +73,8 @@
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
-  --chart-1: var(--easy);
-  --chart-2: var(--hard);
+  --chart-1: var(--side-a);
+  --chart-2: var(--side-b);
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
@@ -86,8 +86,8 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
-  --easy: oklch(0.82 0.16 75);
-  --hard: oklch(0.8 0.13 215);
+  --side-a: oklch(0.82 0.16 75);
+  --side-b: oklch(0.8 0.13 215);
   --up: oklch(0.78 0.17 155);
   --down: oklch(0.7 0.19 22);
 }

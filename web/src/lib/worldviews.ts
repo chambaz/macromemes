@@ -2,48 +2,74 @@
 export const LEVERAGE = 2
 
 /** A Phoenix perp market that a basket trades. */
-export type MarketSymbol = "GOLD" | "EURUSD" | "TLT" | "WTIOIL"
+export type MarketSymbol =
+  | "GOLD"
+  | "SILVER"
+  | "WTIOIL"
+  | "EURUSD"
+  | "GBPUSD"
+  | "USDJPY"
+  | "NVDA"
+  | "TSM"
+  | "MU"
+  | "ANT"
+  | "SPY"
+  | "QQQ"
 
-export const MARKETS: Record<MarketSymbol, { name: string; note?: string }> = {
-  GOLD: { name: "Gold" },
-  EURUSD: { name: "EUR/USD", note: "Short EUR/USD is long the dollar." },
-  TLT: { name: "Treasury bonds (TLT)", note: "TLT falls when long-term yields rise." },
-  WTIOIL: { name: "WTI crude oil" },
+export type Market = {
+  name: string
+  /** Yahoo Finance ticker of the reference price the perp tracks. */
+  reference: string
+  /** For a dollar pair: the other currency, and whether a long position is long the dollar. */
+  usd?: { currency: string; longIsLongUsd: boolean }
+}
+
+export const MARKETS: Record<MarketSymbol, Market> = {
+  GOLD: { name: "Gold", reference: "GC=F" },
+  SILVER: { name: "Silver", reference: "SI=F" },
+  WTIOIL: { name: "WTI crude oil", reference: "CL=F" },
+  EURUSD: { name: "EUR/USD", reference: "EURUSD=X", usd: { currency: "EUR", longIsLongUsd: false } },
+  GBPUSD: { name: "GBP/USD", reference: "GBPUSD=X", usd: { currency: "GBP", longIsLongUsd: false } },
+  USDJPY: { name: "USD/JPY", reference: "JPY=X", usd: { currency: "JPY", longIsLongUsd: true } },
+  NVDA: { name: "NVIDIA", reference: "NVDA" },
+  TSM: { name: "TSMC", reference: "TSM" },
+  MU: { name: "Micron", reference: "MU" },
+  ANT: { name: "Anthropic", reference: "ANT" },
+  SPY: { name: "S&P 500 (SPY)", reference: "SPY" },
+  QQQ: { name: "Nasdaq 100 (QQQ)", reference: "QQQ" },
 }
 
 /** A basket leg: a signed share of the basket. Positive is long, negative is short. */
 export type Leg = { market: MarketSymbol; weight: number }
 
-/** Each pair has an easy-money side and a hard-money side, and each side has its color. */
-export type Side = "easy" | "hard"
+/** Each pair has an A side and a B side, and each side has its color. */
+export type Tone = "a" | "b"
 
 export type Worldview = {
   /** URL slug and share-token ticker. */
   symbol: string
   name: string
   thesis: string
-  /** What the token tracks when it works. */
+  /** What the token tracks, completing "Tracks …". */
   tracks: string
-  side: Side
+  tone: Tone
   rival: string
   legs: Leg[]
 }
 
 export type Pair = { axis: string; question: string; tokens: [Worldview, Worldview] }
 
-function rivals(
-  axis: string,
-  question: string,
-  first: Omit<Worldview, "rival">,
-  second: Omit<Worldview, "rival" | "legs">,
-): Pair {
+type Side = Omit<Worldview, "rival" | "legs" | "tone">
+
+function rivals(axis: string, question: string, first: Side & { legs: Leg[] }, second: Side): Pair {
   return {
     axis,
     question,
     tokens: [
-      { ...first, rival: second.symbol },
+      { ...first, tone: "a", rival: second.symbol },
       {
         ...second,
+        tone: "b",
         rival: first.symbol,
         legs: first.legs.map((leg) => ({ ...leg, weight: -leg.weight })),
       },
@@ -51,6 +77,7 @@ function rivals(
   }
 }
 
+// Weights are whole basis points, as the program stores them, and their sizes add up to 1.
 export const PAIRS: Pair[] = [
   rivals(
     "Debasement",
@@ -59,41 +86,19 @@ export const PAIRS: Pair[] = [
       symbol: "BRRR",
       name: "BRRR",
       thesis: "They'll keep printing.",
-      tracks: "Falling real yields and a weaker dollar.",
-      side: "easy",
+      tracks: "falling real yields and a weaker dollar.",
       legs: [
-        { market: "GOLD", weight: 0.8 },
-        { market: "EURUSD", weight: 0.2 },
+        { market: "GOLD", weight: 0.6 },
+        { market: "EURUSD", weight: 0.1334 },
+        { market: "GBPUSD", weight: 0.1333 },
+        { market: "USDJPY", weight: -0.1333 },
       ],
     },
     {
       symbol: "HAWK",
       name: "HAWK",
       thesis: "The Fed defends the dollar.",
-      tracks: "Rising real yields and a stronger dollar.",
-      side: "hard",
-    },
-  ),
-  rivals(
-    "Rates",
-    "Will the Fed cut?",
-    {
-      symbol: "HFL",
-      name: "Higher for Longer",
-      thesis: "The Fed keeps rates high.",
-      tracks: "A rising 2-year Treasury yield.",
-      side: "hard",
-      legs: [
-        { market: "TLT", weight: -0.6 },
-        { market: "EURUSD", weight: -0.4 },
-      ],
-    },
-    {
-      symbol: "PIVOT",
-      name: "Pivot",
-      thesis: "The Fed cuts.",
-      tracks: "A falling 2-year Treasury yield.",
-      side: "easy",
+      tracks: "rising real yields and a stronger dollar.",
     },
   ),
   rivals(
@@ -103,19 +108,42 @@ export const PAIRS: Pair[] = [
       symbol: "STICKY",
       name: "Sticky",
       thesis: "Inflation won't go away.",
-      tracks: "Rising 5-year breakeven inflation.",
-      side: "easy",
+      tracks: "rising 5-year breakeven inflation.",
       legs: [
-        { market: "WTIOIL", weight: 0.25 },
-        { market: "TLT", weight: -0.75 },
+        { market: "WTIOIL", weight: 0.4 },
+        { market: "GOLD", weight: 0.25 },
+        { market: "SILVER", weight: 0.15 },
+        { market: "QQQ", weight: -0.2 },
       ],
     },
     {
       symbol: "TRANSITORY",
       name: "Transitory",
       thesis: "It's transitory.",
-      tracks: "Falling 5-year breakeven inflation.",
-      side: "hard",
+      tracks: "falling 5-year breakeven inflation.",
+    },
+  ),
+  rivals(
+    "AI",
+    "Is AI a bubble?",
+    {
+      symbol: "BUBBLE",
+      name: "Bubble",
+      thesis: "The AI build-out keeps going.",
+      tracks: "AI build-out stocks beating the rest of the market.",
+      legs: [
+        { market: "NVDA", weight: 0.3 },
+        { market: "TSM", weight: 0.15 },
+        { market: "MU", weight: 0.15 },
+        { market: "ANT", weight: 0.15 },
+        { market: "SPY", weight: -0.25 },
+      ],
+    },
+    {
+      symbol: "POP",
+      name: "Pop",
+      thesis: "The AI trade unwinds.",
+      tracks: "AI build-out stocks falling behind the rest of the market.",
     },
   ),
 ]

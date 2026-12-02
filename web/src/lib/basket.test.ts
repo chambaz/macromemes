@@ -1,42 +1,49 @@
 import { describe, expect, it } from "vitest"
-import { dayMove, fundingPerYear, LAUNCH, quoteMint, quoteRedeem } from "@/lib/basket"
+import { dayMove, fundingPerWeek, LAUNCH, quoteMint, quoteRedeem } from "@/lib/basket"
 import type { MarketStatsMap } from "@/lib/phoenix"
-import { findWorldview } from "@/lib/worldviews"
+import type { Leg } from "@/lib/worldviews"
 
 const stats: MarketStatsMap = {
-  GOLD: { symbol: "GOLD", markPrice: 4_000, prevDayMarkPrice: 3_960, fundingPerYear: 0.1, takerFee: 0.0005, active: true },
-  EURUSD: { symbol: "EURUSD", markPrice: 1.1, prevDayMarkPrice: 1.1, fundingPerYear: -0.02, takerFee: 0.0005, active: true },
+  GOLD: { markPrice: 4_000, prevDayMarkPrice: 3_960, takerFee: 0.0005, active: true },
+  EURUSD: { markPrice: 1.1, prevDayMarkPrice: 1.1, takerFee: 0.0005, active: true },
 }
-const brrr = findWorldview("BRRR")!.legs
-const hawk = findWorldview("hawk")!.legs
+const long: Leg[] = [
+  { market: "GOLD", weight: 0.8 },
+  { market: "EURUSD", weight: 0.2 },
+]
+const short = long.map((leg) => ({ ...leg, weight: -leg.weight }))
 
 describe("dayMove", () => {
   it("is the weighted leg move at 2x", () => {
-    // Gold +1.0101% at 80%, EUR/USD flat, times 2.
-    expect(dayMove(brrr, stats)).toBeCloseTo(2 * 0.8 * (4_000 / 3_960 - 1))
+    expect(dayMove(long, stats)).toBeCloseTo(2 * 0.8 * (4_000 / 3_960 - 1))
   })
 
   it("is exactly opposite for the rival", () => {
-    expect(dayMove(hawk, stats)).toBeCloseTo(-dayMove(brrr, stats)!)
+    expect(dayMove(short, stats)).toBeCloseTo(-dayMove(long, stats)!)
   })
 
   it("is unknown while a leg has no data", () => {
-    expect(dayMove(brrr, { GOLD: stats.GOLD })).toBeUndefined()
-    expect(dayMove(brrr, undefined)).toBeUndefined()
+    expect(dayMove(long, { GOLD: stats.GOLD })).toBeUndefined()
+    expect(dayMove(long, undefined)).toBeUndefined()
   })
 })
 
-describe("fundingPerYear", () => {
+describe("fundingPerWeek", () => {
   it("charges longs and pays shorts, at 2x", () => {
-    // BRRR is long gold (pays 10%) and long EUR/USD (earns 2%).
-    expect(fundingPerYear(brrr, stats)).toBeCloseTo(-2 * (0.8 * 0.1 + 0.2 * -0.02))
-    expect(fundingPerYear(hawk, stats)).toBeCloseTo(2 * (0.8 * 0.1 + 0.2 * -0.02))
+    // Longs pay 1% a week on gold and earn 0.2% on EUR/USD.
+    const funding = { GOLD: 0.01, EURUSD: -0.002 }
+    expect(fundingPerWeek(long, funding)).toBeCloseTo(-2 * (0.8 * 0.01 + 0.2 * -0.002))
+    expect(fundingPerWeek(short, funding)).toBeCloseTo(2 * (0.8 * 0.01 + 0.2 * -0.002))
+  })
+
+  it("is unknown while a leg has no data", () => {
+    expect(fundingPerWeek(long, { GOLD: 0.01 })).toBeUndefined()
   })
 })
 
 describe("quoteMint", () => {
   it("opens each leg at 2x its weight and charges taker fees", () => {
-    const quote = quoteMint(100, brrr, stats)!
+    const quote = quoteMint(100, long, stats)!
     expect(quote.orders.map((order) => [order.market, order.side, order.notional])).toEqual([
       ["GOLD", "buy", 160],
       ["EURUSD", "buy", 40],
@@ -48,19 +55,19 @@ describe("quoteMint", () => {
   })
 
   it("sells for a short basket and prices shares at the net asset value", () => {
-    const quote = quoteMint(100, hawk, stats, 2)!
+    const quote = quoteMint(100, short, stats, 2)!
     expect(quote.orders.every((order) => order.side === "sell")).toBe(true)
     expect(quote.shares).toBeCloseTo((100 - 0.1) / 2)
   })
 
   it("has no quote for nothing", () => {
-    expect(quoteMint(0, brrr, stats)).toBeUndefined()
+    expect(quoteMint(0, long, stats)).toBeUndefined()
   })
 })
 
 describe("quoteRedeem", () => {
   it("closes the same notional the other way and pays the value minus fees", () => {
-    const quote = quoteRedeem(50, brrr, stats, 2)!
+    const quote = quoteRedeem(50, long, stats, 2)!
     expect(quote.orders.map((order) => [order.side, order.notional])).toEqual([
       ["sell", 160],
       ["sell", 40],

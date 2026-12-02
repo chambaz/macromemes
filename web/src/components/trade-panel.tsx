@@ -40,11 +40,11 @@ export function TradePanel({ symbol }: { symbol: string }) {
     const to = account ? shortAddress(account.address) : "your wallet"
     if (mint) {
       setSubmitted(
-        `Demo mode: nothing was sent. On mainnet this is one transaction: it deposits ${formatUsd(value)} USDC, opens both legs on Phoenix, and mints at least ${formatAmount(mint.minShares)} ${symbol} to ${to}.`,
+        `Demo mode: nothing was sent. On mainnet this is one transaction: it deposits ${formatUsd(value)} USDC, opens every leg on Phoenix, and mints at least ${formatAmount(mint.minShares)} ${symbol} to ${to}.`,
       )
     } else if (redeem) {
       setSubmitted(
-        `Demo mode: nothing was sent. On mainnet this is one transaction: it closes your share of both legs on Phoenix, burns ${formatAmount(value)} ${symbol}, and pays at least ${formatUsd(redeem.minUsdc)} to ${to}.`,
+        `Demo mode: nothing was sent. On mainnet this is one transaction: it closes your share of every leg on Phoenix, burns ${formatAmount(value)} ${symbol}, and pays at least ${formatUsd(redeem.minUsdc)} to ${to}.`,
       )
     }
   }

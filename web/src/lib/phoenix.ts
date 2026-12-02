@@ -2,13 +2,10 @@ import type { MarketSymbol } from "@/lib/worldviews"
 
 const API = "https://perp-api.phoenix.trade"
 
-/** Live numbers for one market, as fractions (0.01 is 1%). */
+/** Live numbers for one market. Fractions: 0.01 is 1%. */
 export type MarketStats = {
-  symbol: string
   markPrice: number
   prevDayMarkPrice: number
-  /** Funding that longs pay a year, at the current rate. Negative means shorts pay. */
-  fundingPerYear: number
   /** Fraction of notional charged to takers. */
   takerFee: number
   active: boolean
@@ -16,18 +13,34 @@ export type MarketStats = {
 
 export type MarketStatsMap = Partial<Record<MarketSymbol, MarketStats>>
 
-type StatsResponse = {
-  markets: { symbol: string; mark_price: number; prev_day_mark_price: number; annualized_funding_rate: number }[]
-}
+/** Funding longs paid a week on each market, averaged over the last 7 days. Negative means shorts paid. */
+export type FundingMap = Partial<Record<MarketSymbol, number>>
+
+type StatsResponse = { markets: { symbol: string; mark_price: number; prev_day_mark_price: number }[] }
 type MarketInfo = { symbol: string; marketStatus: string; takerFee: number }
-
-async function get<T>(path: string): Promise<T> {
-  const response = await fetch(`${API}${path}`)
-  if (!response.ok) throw new Error(`Phoenix API ${path}: ${response.status}`)
-  return response.json() as Promise<T>
+type FundingOverview = {
+  series: { symbol: string; points: { fundingAmountPerUnit: string; markPrice: string }[] }[]
 }
 
-/** Marks, funding and fees for the markets the baskets trade. */
+const HOURS_PER_WEEK = 7 * 24
+
+const MAX_ATTEMPTS = 4
+
+/** GET from the Phoenix API. Phoenix limits bursts of requests; on 429 this waits as told and retries. */
+async function get<T>(path: string): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    const response = await fetch(`${API}${path}`)
+    if (response.status === 429 && attempt < MAX_ATTEMPTS) {
+      const seconds = Number(response.headers.get("retry-after")) || 1
+      await new Promise((resolve) => setTimeout(resolve, seconds * 1000))
+      continue
+    }
+    if (!response.ok) throw new Error(`Phoenix API ${path}: ${response.status}`)
+    return response.json() as Promise<T>
+  }
+}
+
+/** Marks, 24h change, fees and status for the markets the baskets trade. */
 export async function fetchMarketStats(markets: readonly MarketSymbol[]): Promise<MarketStatsMap> {
   const [stats, info] = await Promise.all([
     get<StatsResponse>("/v1/markets/stats/latest"),
@@ -39,14 +52,29 @@ export async function fetchMarketStats(markets: readonly MarketSymbol[]): Promis
     const market = info.find((market) => market.symbol === symbol)
     if (!stat || !market) continue
     result[symbol] = {
-      symbol,
       markPrice: stat.mark_price,
       prevDayMarkPrice: stat.prev_day_mark_price,
-      // The API gives the annualized rate in percent.
-      fundingPerYear: stat.annualized_funding_rate / 100,
       takerFee: market.takerFee,
       active: market.marketStatus === "active",
     }
+  }
+  return result
+}
+
+/**
+ * Average funding over the last 7 days, from Phoenix's hourly history of every market. The current
+ * hourly rate swings too much to show on its own.
+ */
+export async function fetchFunding(markets: readonly MarketSymbol[]): Promise<FundingMap> {
+  const { series } = await get<FundingOverview>("/v1/funding/overview")
+  const result: FundingMap = {}
+  for (const symbol of markets) {
+    const points = series.find((market) => market.symbol === symbol)?.points
+    if (!points?.length) continue
+    // Each hour's payment per unit over that hour's mark is the hourly rate. (The `fundingRate`
+    // field is rounded too coarsely for FX.)
+    const hourly = points.map((point) => Number(point.fundingAmountPerUnit) / Number(point.markPrice))
+    result[symbol] = (hourly.reduce((sum, rate) => sum + rate, 0) / hourly.length) * HOURS_PER_WEEK
   }
   return result
 }

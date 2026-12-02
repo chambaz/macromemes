@@ -10,16 +10,16 @@ Three rival pairs, one per macro axis. The two tokens in a pair hold exactly opp
 
 | Axis | Token | Thesis | Basket (2x) |
 |---|---|---|---|
-| Debasement | BRRR | They'll keep printing | Long gold 80%, short USD (via EUR/USD) 20% |
-| Debasement | HAWK | The Fed defends the dollar | Short gold 80%, long USD (via EUR/USD) 20% |
-| Rates | HIGHER FOR LONGER | The Fed keeps rates high | Short TLT 60%, long USD (via EUR/USD) 40% |
-| Rates | PIVOT | The Fed cuts | Long TLT 60%, short USD (via EUR/USD) 40% |
-| Inflation | STICKY | Inflation won't go away | Long oil 25%, short TLT 75% |
-| Inflation | TRANSITORY | It's transitory | Short oil 25%, long TLT 75% |
+| Debasement | BRRR | They'll keep printing | Long gold 60%, short USD 40% (vs EUR, GBP, JPY) |
+| Debasement | HAWK | The Fed defends the dollar | Short gold 60%, long USD 40% (vs EUR, GBP, JPY) |
+| Inflation | STICKY | Inflation won't go away | Long oil 40%, gold 25%, silver 15%; short Nasdaq 100 20% |
+| Inflation | TRANSITORY | It's transitory | Short oil 40%, gold 25%, silver 15%; long Nasdaq 100 20% |
+| AI | BUBBLE | The AI build-out keeps going | Long NVIDIA 30%, TSMC 15%, Micron 15%, Anthropic 15%; short S&P 500 25% |
+| AI | POP | The AI trade unwinds | Short NVIDIA 30%, TSMC 15%, Micron 15%, Anthropic 15%; long S&P 500 25% |
 
-Each leg was tested against the market signal for its thesis (real yields, the 2-year yield, breakeven inflation), and legs that failed were dropped. Gold is not an inflation hedge, and BTC failed every test.
+The Debasement and Inflation baskets were tested against the market signal for their thesis (real yields and breakeven inflation); legs that failed, or that cost too much in funding, were dropped. Gold alone is not an inflation hedge, and BTC failed every test.
 
-**Funding.** Perps charge funding, and it can be as large as the move you are betting on. In each pair one side pays funding and the other collects it. The app shows each token's funding as an annual rate.
+**Funding.** Perps charge funding, and it can be as large as the move you are betting on. In each pair one side pays funding and the other collects it. The app shows each token's funding as its average a week over the last 7 days.
 
 ## Status
 

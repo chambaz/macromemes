@@ -1,6 +1,6 @@
 # MacroMemes web app
 
-Next.js app for minting and redeeming worldview tokens. Prices, funding and fees come live from the Phoenix public API; backtests come from `src/data/backtests.json` (made by `../scripts/backtest.py`).
+Next.js app for minting and redeeming worldview tokens. Marks, fees and funding come from the Phoenix public API. Price history comes from the reference prices the perps track (Yahoo Finance daily closes), fetched on the server and cached for an hour.
 
 ```bash
 pnpm install

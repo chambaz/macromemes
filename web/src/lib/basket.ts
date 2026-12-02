@@ -1,4 +1,4 @@
-import type { MarketStatsMap } from "@/lib/phoenix"
+import type { FundingMap, MarketStatsMap } from "@/lib/phoenix"
 import { LEVERAGE, type Leg, type MarketSymbol } from "@/lib/worldviews"
 
 /** Launch parameters each worldview is initialized with (USDC, and fractions). */
@@ -17,11 +17,15 @@ export function dayMove(legs: Leg[], stats: MarketStatsMap | undefined): number 
   return LEVERAGE * legs.reduce((sum, leg, i) => sum + leg.weight * (legStats[i].markPrice / legStats[i].prevDayMarkPrice - 1), 0)
 }
 
-/** Funding the token earns a year at current rates, as a fraction of its value. Negative means it pays. */
-export function fundingPerYear(legs: Leg[], stats: MarketStatsMap | undefined): number | undefined {
-  const legStats = statsFor(legs, stats)
-  if (!legStats) return undefined
-  return -LEVERAGE * legs.reduce((sum, leg, i) => sum + leg.weight * legStats[i].fundingPerYear, 0)
+/** Funding the token earns a week at the markets' 7-day average, as a fraction of its value. Negative means it pays. */
+export function fundingPerWeek(legs: Leg[], funding: FundingMap | undefined): number | undefined {
+  let total = 0
+  for (const leg of legs) {
+    const rate = funding?.[leg.market]
+    if (rate === undefined) return undefined
+    total += leg.weight * rate
+  }
+  return -LEVERAGE * total
 }
 
 export type Order = {

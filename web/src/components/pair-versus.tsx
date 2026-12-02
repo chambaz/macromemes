@@ -1,13 +1,17 @@
 import Link from "next/link"
-import { DayMove, FundingRate } from "@/components/live-stats"
+import { DayMove } from "@/components/live-stats"
+import { Signed } from "@/components/signed"
 import { Sparkline } from "@/components/sparkline"
-import { backtest } from "@/lib/backtests"
-import { formatChange } from "@/lib/format"
-import { legLabel, SIDE_TEXT } from "@/lib/sides"
+import { fundingPerWeek } from "@/lib/basket"
+import { basketSummary, TONE_TEXT } from "@/lib/labels"
+import { change, lastDays, type TokenHistory } from "@/lib/performance"
+import type { FundingMap } from "@/lib/phoenix"
 import { cn } from "@/lib/utils"
 import type { Pair, Worldview } from "@/lib/worldviews"
 
-export function PairVersus({ pair }: { pair: Pair }) {
+type Histories = Record<string, TokenHistory> | undefined
+
+export function PairVersus({ pair, histories, funding }: { pair: Pair; histories: Histories; funding?: FundingMap }) {
   const [first, second] = pair.tokens
   return (
     <section aria-labelledby={`pair-${first.symbol}`} className="rounded-2xl bg-card inset-ring inset-ring-white/5">
@@ -18,51 +22,68 @@ export function PairVersus({ pair }: { pair: Pair }) {
         <p className="text-base text-muted-foreground sm:text-sm">{pair.question}</p>
       </div>
       <div className="relative grid md:grid-cols-2">
-        <TokenSide worldview={first} />
+        <TokenSide worldview={first} history={histories?.[first.symbol]} funding={funding} />
         <div
           aria-hidden="true"
           className="absolute top-1/2 left-1/2 hidden size-11 -translate-1/2 place-items-center rounded-full bg-background font-display text-xs font-semibold text-muted-foreground ring-1 ring-border md:grid"
         >
           VS
         </div>
-        <TokenSide worldview={second} className="border-t border-border md:border-t-0 md:border-l" />
+        <TokenSide
+          worldview={second}
+          history={histories?.[second.symbol]}
+          funding={funding}
+          className="border-t border-border md:border-t-0 md:border-l"
+        />
       </div>
     </section>
   )
 }
 
-function TokenSide({ worldview, className }: { worldview: Worldview; className?: string }) {
-  const history = backtest(worldview.symbol)
+function TokenSide({
+  worldview,
+  history,
+  funding,
+  className,
+}: {
+  worldview: Worldview
+  history?: TokenHistory
+  funding?: FundingMap
+  className?: string
+}) {
+  const recent = history && lastDays(history.points, 90)
   return (
     <Link
       href={`/${worldview.symbol.toLowerCase()}`}
       className={cn("group flex flex-col gap-6 p-5 transition-colors hover:bg-white/2.5 sm:p-6", className)}
     >
       <div>
-        <h3 className={cn("font-display text-4xl font-semibold tracking-tight uppercase sm:text-5xl", SIDE_TEXT[worldview.side])}>
+        <h3 className={cn("font-display text-4xl font-semibold tracking-tight uppercase sm:text-5xl", TONE_TEXT[worldview.tone])}>
           {worldview.name}
         </h3>
         <p className="mt-2 text-lg font-medium text-pretty">{worldview.thesis}</p>
-        <p className="mt-1 text-base text-muted-foreground sm:text-sm">{worldview.legs.map(legLabel).join(" · ")}</p>
+        <p className="mt-1 text-base text-muted-foreground sm:text-sm">{basketSummary(worldview.legs).join(" · ")}</p>
       </div>
       <dl className="mt-auto grid grid-cols-3 gap-4 text-sm">
         <div>
           <dt className="text-muted-foreground">24h</dt>
           <dd className="mt-1 text-base">
-            <DayMove symbol={worldview.symbol} />
+            <DayMove legs={worldview.legs} />
           </dd>
         </div>
         <div>
-          <dt className="text-muted-foreground">Funding / yr</dt>
-          <dd className="mt-1 text-base">
-            <FundingRate symbol={worldview.symbol} />
-          </dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">Since 2015</dt>
+          <dt className="text-muted-foreground">1 month</dt>
           <dd className="mt-1 flex items-center gap-2 text-base">
-            <span className="font-mono tabular-nums">{formatChange(history.total, 0)}</span>
-            <Sparkline values={history.points.map(([, value]) => value)} className={cn("h-5 w-12 shrink-0", SIDE_TEXT[worldview.side])} />
+            <Signed value={history && change(history.points, 30)} />
+            {recent && recent.length > 1 && (
+              <Sparkline values={recent.map(([, value]) => value)} className={cn("h-5 w-12 shrink-0", TONE_TEXT[worldview.tone])} />
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Funding / week</dt>
+          <dd className="mt-1 text-base">
+            <Signed value={fundingPerWeek(worldview.legs, funding)} />
           </dd>
         </div>
       </dl>
