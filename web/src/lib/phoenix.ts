@@ -30,7 +30,7 @@ const MAX_ATTEMPTS = 4
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** GET from the Phoenix API. Phoenix limits bursts of requests; on 429 this waits as told and retries. */
-async function get<T>(path: string): Promise<T> {
+export async function fetchPhoenix<T>(path: string): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     const response = await fetch(`${API}${path}`)
     if (response.status === 429 && attempt < MAX_ATTEMPTS) {
@@ -46,8 +46,8 @@ async function get<T>(path: string): Promise<T> {
 /** Marks, 24h change, fees and status for the markets the baskets trade. */
 export async function fetchMarketStats(markets: readonly MarketSymbol[]): Promise<MarketStatsMap> {
   const [stats, info] = await Promise.all([
-    get<StatsResponse>("/v1/markets/stats/latest"),
-    get<MarketInfo[]>("/v1/view/exchange/markets"),
+    fetchPhoenix<StatsResponse>("/v1/markets/stats/latest"),
+    fetchPhoenix<MarketInfo[]>("/v1/view/exchange/markets"),
   ])
   const result: MarketStatsMap = {}
   for (const symbol of markets) {
@@ -69,7 +69,7 @@ export async function fetchMarketStats(markets: readonly MarketSymbol[]): Promis
  * hourly rate swings too much to show on its own.
  */
 export async function fetchFunding(markets: readonly MarketSymbol[]): Promise<FundingMap> {
-  const { series } = await get<FundingOverview>("/v1/funding/overview")
+  const { series } = await fetchPhoenix<FundingOverview>("/v1/funding/overview")
   const result: FundingMap = {}
   for (const symbol of markets) {
     const points = series.find((market) => market.symbol === symbol)?.points
@@ -94,7 +94,7 @@ export async function fetchHourlyMarks(markets: readonly MarketSymbol[], hours: 
   const result: Partial<Record<MarketSymbol, [string, number][]>> = {}
   for (const [i, symbol] of markets.entries()) {
     if (i > 0) await sleep(PACE_MS)
-    const candles = await get<Candle[]>(`/v1/candles/${symbol}?timeframe=1h&limit=${hours}`)
+    const candles = await fetchPhoenix<Candle[]>(`/v1/candles/${symbol}?timeframe=1h&limit=${hours}`)
     const firstTraded = candles.findIndex((candle) => candle.volume > 0)
     if (firstTraded < 0) continue
     result[symbol] = candles

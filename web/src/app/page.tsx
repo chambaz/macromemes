@@ -1,15 +1,16 @@
 import { PairVersus } from "@/components/pair-versus"
 import { loadFunding } from "@/lib/funding"
 import { loadHistories } from "@/lib/history"
+import { loadOnchain } from "@/lib/onchain"
 import { PAIRS } from "@/lib/worldviews"
 
 // The page is prerendered from cached data and refreshed in the background, so blocking costs nothing.
 export const instant = false
 
 export default async function Home() {
-  const [histories, funding] = await Promise.all([loadHistories(), loadFunding()])
+  const [histories, funding, onchain] = await Promise.all([loadHistories(), loadFunding(), loadOnchain()])
   return (
-    <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-20">
+    <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-20">
       <div className="max-w-3xl">
         <p className="font-mono text-sm tracking-wide text-muted-foreground uppercase">Six macro bets. Twelve tokens.</p>
         <h1 className="mt-4 font-display text-5xl font-semibold tracking-tight text-balance uppercase sm:text-7xl">
@@ -23,7 +24,7 @@ export default async function Home() {
 
       <div className="mt-12 flex flex-col gap-6 sm:mt-16">
         {PAIRS.map((pair) => (
-          <PairVersus key={pair.axis} pair={pair} histories={histories} funding={funding} />
+          <PairVersus key={pair.axis} pair={pair} histories={histories} funding={funding} onchain={onchain} />
         ))}
       </div>
     </div>

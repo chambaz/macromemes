@@ -2,6 +2,7 @@ import { LEVERAGE, MARKETS, type Leg, type Tone } from "@/lib/worldviews"
 
 /** Text color of each side of a pair. */
 export const TONE_TEXT: Record<Tone, string> = { a: "text-side-a", b: "text-side-b" }
+export const TONE_BG: Record<Tone, string> = { a: "bg-side-a", b: "bg-side-b" }
 
 /** A share of the basket as a percentage, for example "60%" or "13.3%". */
 export function formatWeight(weight: number) {

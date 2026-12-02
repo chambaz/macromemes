@@ -2,15 +2,18 @@ import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react"
 import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
+import { Amount } from "@/components/amount"
 import { BasketTable } from "@/components/basket-table"
 import { DayMove } from "@/components/live-stats"
 import { PerformanceChart } from "@/components/performance-chart"
 import { Signed } from "@/components/signed"
+import { TimeAgo } from "@/components/time-ago"
 import { TradePanel } from "@/components/trade-panel"
 import { fundingPerWeek } from "@/lib/basket"
 import { loadFunding } from "@/lib/funding"
 import { loadHistories, type Histories } from "@/lib/history"
 import { TONE_TEXT } from "@/lib/labels"
+import { loadOnchain, type WorldviewOnchain } from "@/lib/onchain"
 import { change, type TokenHistory } from "@/lib/performance"
 import { cn } from "@/lib/utils"
 import { findPair, findWorldview, LEVERAGE, MARKETS, WORLDVIEWS, type Worldview } from "@/lib/worldviews"
@@ -33,12 +36,13 @@ export default async function WorldviewPage({ params }: PageProps<"/[symbol]">) 
   const rival = worldview && findWorldview(worldview.rival)
   if (!worldview || !pair || !rival) notFound()
 
-  const [histories, funding] = await Promise.all([loadHistories(), loadFunding()])
+  const [histories, funding, onchain] = await Promise.all([loadHistories(), loadFunding(), loadOnchain()])
+  const live = onchain[worldview.symbol]
   const daily = histories.daily?.[worldview.symbol]
   const hourly = histories.hourly?.[worldview.symbol]
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
+    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-12">
       <Link href="/" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeftIcon className="size-4" />
         All worldviews
@@ -65,18 +69,24 @@ export default async function WorldviewPage({ params }: PageProps<"/[symbol]">) 
         </Link>
       </div>
 
-      <dl className="mt-10 grid grid-cols-2 gap-y-6 border-y border-border py-6 sm:grid-cols-4">
-        <Stat label="24h" className="pr-4">
+      <dl className="mt-10 grid grid-cols-2 gap-6 border-y border-border py-6 sm:grid-cols-3 lg:grid-cols-6">
+        <Stat label="24h">
           <DayMove legs={worldview.legs} />
         </Stat>
-        <Stat label="7 days" className="border-l border-border pl-4 sm:px-4">
+        <Stat label="7 days">
           <Signed value={hourly && change(hourly.points, 7)} />
         </Stat>
-        <Stat label="30 days" className="pr-4 sm:border-l sm:border-border sm:px-4">
+        <Stat label="30 days">
           <Signed value={daily && change(daily.points, 30)} />
         </Stat>
-        <Stat label="Funding / week" className="border-l border-border pl-4">
+        <Stat label="Funding / week">
           <Signed value={fundingPerWeek(worldview.legs, funding)} />
+        </Stat>
+        <Stat label="TVL">
+          <Amount value={live?.tvl} />
+        </Stat>
+        <Stat label="Volume 24h">
+          <Amount value={live?.volume24h} />
         </Stat>
       </dl>
 
@@ -111,6 +121,7 @@ export default async function WorldviewPage({ params }: PageProps<"/[symbol]">) 
             <div className="mt-4">
               <BasketTable legs={worldview.legs} funding={funding} />
             </div>
+            <Keeper live={live} />
           </section>
 
         </div>
@@ -144,9 +155,29 @@ function LateLegs({ worldview, history }: { worldview: Worldview; history?: Toke
   })
 }
 
-function Stat({ label, className, children }: { label: string; className?: string; children: React.ReactNode }) {
+/** When the keeper last traded the basket back to its weights. */
+function Keeper({ live }: { live?: WorldviewOnchain }) {
   return (
-    <div className={className}>
+    <p className="mt-4 max-w-prose text-base text-pretty text-muted-foreground sm:text-sm">
+      A keeper checks the basket every 15 minutes and trades it back to its weights when a leg drifts more than 10%.{" "}
+      <span className="text-foreground">
+        {!live ? (
+          "Not live yet."
+        ) : live.lastRebalancedAt ? (
+          <>
+            Last rebalance: <TimeAgo seconds={live.lastRebalancedAt} />.
+          </>
+        ) : (
+          "No rebalance yet: nothing has drifted that far."
+        )}
+      </span>
+    </p>
+  )
+}
+
+function Stat({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
       <dt className="text-sm text-muted-foreground">{label}</dt>
       <dd className="mt-1 text-2xl">{children}</dd>
     </div>

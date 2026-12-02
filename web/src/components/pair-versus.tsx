@@ -1,18 +1,29 @@
 import Link from "next/link"
+import { Amount } from "@/components/amount"
 import { DayMove } from "@/components/live-stats"
 import { Signed } from "@/components/signed"
 import { Sparkline } from "@/components/sparkline"
 import { fundingPerWeek } from "@/lib/basket"
-import { basketSummary, TONE_TEXT } from "@/lib/labels"
 import { formatPercent } from "@/lib/format"
 import type { Histories } from "@/lib/history"
+import { basketSummary, TONE_BG, TONE_TEXT } from "@/lib/labels"
+import type { WorldviewOnchain } from "@/lib/onchain"
 import { change, lastDays, type TokenHistory } from "@/lib/performance"
 import type { FundingMap } from "@/lib/phoenix"
 import { cn } from "@/lib/utils"
 import type { Pair, Worldview } from "@/lib/worldviews"
 
-export function PairVersus({ pair, histories, funding }: { pair: Pair; histories: Histories; funding?: FundingMap }) {
+type Data = { histories: Histories; funding?: FundingMap; onchain: Record<string, WorldviewOnchain> }
+
+export function PairVersus({ pair, histories, funding, onchain }: { pair: Pair } & Data) {
   const [first, second] = pair.tokens
+  const side = (worldview: Worldview) => ({
+    worldview,
+    daily: histories.daily?.[worldview.symbol],
+    hourly: histories.hourly?.[worldview.symbol],
+    funding,
+    onchain: onchain[worldview.symbol],
+  })
   return (
     <section aria-labelledby={`pair-${first.symbol}`} className="rounded-2xl bg-card inset-ring inset-ring-white/5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-border px-5 py-4 sm:px-6">
@@ -21,23 +32,43 @@ export function PairVersus({ pair, histories, funding }: { pair: Pair; histories
         </h2>
         <p className="text-base text-muted-foreground sm:text-sm">{pair.question}</p>
       </div>
+      <MoneySplit first={first} second={second} onchain={onchain} />
       <div className="relative grid md:grid-cols-2">
-        <TokenSide worldview={first} daily={histories.daily?.[first.symbol]} hourly={histories.hourly?.[first.symbol]} funding={funding} />
+        <TokenSide {...side(first)} />
         <div
           aria-hidden="true"
           className="absolute top-1/2 left-1/2 hidden size-11 -translate-1/2 place-items-center rounded-full bg-background font-display text-xs font-semibold text-muted-foreground ring-1 ring-border md:grid"
         >
           VS
         </div>
-        <TokenSide
-          worldview={second}
-          daily={histories.daily?.[second.symbol]}
-          hourly={histories.hourly?.[second.symbol]}
-          funding={funding}
-          className="border-t border-border md:border-t-0 md:border-l"
-        />
+        <TokenSide {...side(second)} className="border-t border-border md:border-t-0 md:border-l" />
       </div>
     </section>
+  )
+}
+
+/** How the money in a pair splits between its two sides: a live poll on the question. */
+function MoneySplit({ first, second, onchain }: { first: Worldview; second: Worldview; onchain: Data["onchain"] }) {
+  const a = onchain[first.symbol]?.tvl ?? 0
+  const b = onchain[second.symbol]?.tvl ?? 0
+  if (a + b <= 0) return null
+  const share = a / (a + b)
+  return (
+    <div className="border-b border-border px-5 py-3 sm:px-6">
+      <div className="flex justify-between font-mono text-sm tabular-nums">
+        <span className={TONE_TEXT[first.tone]}>
+          {first.name} {formatPercent(share, 0)}
+        </span>
+        <span className="text-muted-foreground">of the money</span>
+        <span className={TONE_TEXT[second.tone]}>
+          {formatPercent(1 - share, 0)} {second.name}
+        </span>
+      </div>
+      <div className="mt-2 flex h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+        <div className={TONE_BG[first.tone]} style={{ width: `${share * 100}%` }} />
+        <div className={cn("flex-1", TONE_BG[second.tone])} />
+      </div>
+    </div>
   )
 }
 
@@ -46,12 +77,14 @@ function TokenSide({
   daily,
   hourly,
   funding,
+  onchain,
   className,
 }: {
   worldview: Worldview
   daily?: TokenHistory
   hourly?: TokenHistory
   funding?: FundingMap
+  onchain?: WorldviewOnchain
   className?: string
 }) {
   const recent = daily && lastDays(daily.points, 30)
@@ -71,34 +104,40 @@ function TokenSide({
         <p className="mt-1 text-base text-muted-foreground sm:text-sm">{basketSummary(worldview.legs).join(" · ")}</p>
       </div>
       <div className="mt-auto flex items-end gap-6">
-        <dl className="grid flex-1 grid-cols-3 gap-4 text-sm">
-          <div>
-            <dt className="text-muted-foreground">24h</dt>
-            <dd className="mt-1 text-base">
-              <DayMove legs={worldview.legs} />
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">7 days</dt>
-            <dd className="mt-1 text-base">
-              <Signed value={hourly && change(hourly.points, 7)} />
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">30 days</dt>
-            <dd className="mt-1 text-base">
-              <Signed value={daily && change(daily.points, 30)} />
-            </dd>
-          </div>
+        <dl className="grid flex-1 grid-cols-3 gap-4 text-sm sm:grid-cols-5">
+          <Stat label="24h">
+            <DayMove legs={worldview.legs} />
+          </Stat>
+          <Stat label="7 days">
+            <Signed value={hourly && change(hourly.points, 7)} />
+          </Stat>
+          <Stat label="30 days">
+            <Signed value={daily && change(daily.points, 30)} />
+          </Stat>
+          <Stat label="TVL">
+            <Amount value={onchain?.tvl} />
+          </Stat>
+          <Stat label="Vol 24h">
+            <Amount value={onchain?.volume24h} />
+          </Stat>
         </dl>
         {recent && recent.length > 1 && (
           <Sparkline
             values={recent.map(([, value]) => value)}
-            className={cn("h-10 w-16 shrink-0 sm:w-28", TONE_TEXT[worldview.tone])}
+            className={cn("hidden h-10 w-24 shrink-0 sm:block", TONE_TEXT[worldview.tone])}
           />
         )}
       </div>
     </Link>
+  )
+}
+
+function Stat({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <dt className="whitespace-nowrap text-muted-foreground">{label}</dt>
+      <dd className="mt-1 text-base">{children}</dd>
+    </div>
   )
 }
 

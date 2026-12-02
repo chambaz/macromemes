@@ -30,3 +30,15 @@ export function shortAddress(address: string) {
 export function formatPercent(fraction: number, digits = 2) {
   return `${(fraction * 100).toFixed(digits)}%`
 }
+
+const compactUsd = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  notation: "compact",
+  maximumFractionDigits: 1,
+})
+
+/** A dollar amount in short form, for example "$1.2K". */
+export function formatCompactUsd(value: number) {
+  return compactUsd.format(value)
+}
