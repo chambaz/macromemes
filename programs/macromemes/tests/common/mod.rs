@@ -270,3 +270,125 @@ pub fn create_worldview(context: &mut SdkLocalnetContext, symbol: &str, legs: [L
     let ix = initialize_ix(context, admin, params(symbol, admin, legs));
     context.send_instructions(vec![ix], "payer", "initialize");
 }
+
+/// Fills the fixture order books and sets oracle prices, so markets can trade.
+pub fn prime_markets(context: &mut SdkLocalnetContext) {
+    context.send_fixture_transaction("oracleSetPrices");
+    context.send_fixture_transaction("splineUpdatePrices");
+    context.send_fixture_transaction("orderbookPlaceLevels");
+}
+
+/// Venue accounts in the order `venue.rs` expects. `markets` are the two legs' fixture symbols.
+pub fn venue_metas(
+    context: &SdkLocalnetContext,
+    symbol: &str,
+    markets: [&str; 2],
+    isolated: bool,
+) -> Vec<AccountMeta> {
+    let addresses = &context.fixture.addresses;
+    let mut accounts = vec![
+        AccountMeta::new_readonly(SPL_TOKEN_PROGRAM_ID, false),
+        AccountMeta::new_readonly(phoenix_rise::ix::constants::EMBER_PROGRAM_ID, false),
+        AccountMeta::new_readonly(parse_pubkey(&addresses.ember_state).unwrap(), false),
+        AccountMeta::new(parse_pubkey(&addresses.ember_vault).unwrap(), false),
+        AccountMeta::new_readonly(context.fake_usdc_mint(), false),
+        AccountMeta::new(context.phoenix_collateral_mint(), false),
+        AccountMeta::new_readonly(*PHOENIX_PROGRAM_ID, false),
+        AccountMeta::new_readonly(*PHOENIX_LOG_AUTHORITY, false),
+        AccountMeta::new(*PHOENIX_GLOBAL_CONFIGURATION, false),
+        AccountMeta::new(parse_pubkey(&addresses.perp_asset_map).unwrap(), false),
+        AccountMeta::new(parse_pubkey(&addresses.global_vault).unwrap(), false),
+        AccountMeta::new_readonly(HAWKEYE_PROGRAM_ID, false),
+        AccountMeta::new(trader_key(symbol, CROSS_SUBACCOUNT), false),
+    ];
+    if isolated {
+        accounts.push(AccountMeta::new(trader_key(symbol, ISOLATED_SUBACCOUNT), false));
+    }
+    for market in markets {
+        let market = context.market(market);
+        accounts.push(AccountMeta::new(parse_pubkey(&market.orderbook).unwrap(), false));
+        accounts.push(AccountMeta::new(parse_pubkey(&market.spline).unwrap(), false));
+    }
+    accounts.extend(index_and_buffer_metas(context));
+    accounts
+}
+
+/// Creates (idempotently) `owner`'s associated token account for `mint`.
+pub fn create_ata_ix(payer: Pubkey, owner: Pubkey, mint: Pubkey) -> Instruction {
+    Instruction {
+        program_id: ASSOCIATED_TOKEN_PROGRAM_ID,
+        accounts: vec![
+            AccountMeta::new(payer, true),
+            AccountMeta::new(ata(&owner, &mint), false),
+            AccountMeta::new_readonly(owner, false),
+            AccountMeta::new_readonly(mint, false),
+            AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            AccountMeta::new_readonly(SPL_TOKEN_PROGRAM_ID, false),
+        ],
+        data: vec![1],
+    }
+}
+
+pub struct Minter {
+    /// Signer seed: the fee payer key for this actor's transactions.
+    pub name: String,
+    pub pubkey: Pubkey,
+    pub usdc: Pubkey,
+}
+
+/// A fixture actor with fresh fake USDC and a share token account for `symbol`.
+pub fn minter(context: &mut SdkLocalnetContext, name: &'static str, symbol: &str, usdc: u64) -> Minter {
+    let actor = context.actor(name);
+    let pubkey = parse_pubkey(&actor.pubkey).unwrap();
+    context.airdrop_usdc_to_actor(name, usdc);
+    let ix = create_ata_ix(pubkey, pubkey, mint_key(symbol));
+    context.send_instructions(vec![ix], &actor.seed, "create-share-ata");
+    Minter {
+        name: actor.seed.clone(),
+        pubkey,
+        usdc: parse_pubkey(&actor.fake_usdc_token_account).unwrap(),
+    }
+}
+
+pub fn mint_ix(
+    context: &SdkLocalnetContext,
+    symbol: &str,
+    markets: [&str; 2],
+    isolated: bool,
+    user: &Minter,
+    usdc_in: u64,
+    min_shares_out: u64,
+) -> Instruction {
+    let (gti, atb) = index_counts(context);
+    let mut accounts = vec![
+        AccountMeta::new(user.pubkey, true),
+        AccountMeta::new_readonly(worldview_key(symbol), false),
+        AccountMeta::new(mint_key(symbol), false),
+        AccountMeta::new(user.usdc, false),
+        AccountMeta::new(ata(&user.pubkey, &mint_key(symbol)), false),
+        AccountMeta::new(vault_usdc_key(context, symbol), false),
+        AccountMeta::new(vault_collateral_key(context, symbol), false),
+    ];
+    accounts.extend(venue_metas(context, symbol, markets, isolated));
+    program_ix(
+        macromemes::tag::MINT,
+        &macromemes::instructions::mint::MintParams {
+            usdc_in,
+            min_shares_out,
+            global_trader_index_count: gti,
+            active_trader_buffer_count: atb,
+        },
+        accounts,
+    )
+}
+
+pub fn with_compute_budget(ix: Instruction) -> Vec<Instruction> {
+    vec![
+        solana_compute_budget_interface::ComputeBudgetInstruction::set_compute_unit_limit(1_400_000),
+        ix,
+    ]
+}
+
+pub fn token_balance(context: &SdkLocalnetContext, account: &Pubkey) -> u64 {
+    context.token_amount(account)
+}

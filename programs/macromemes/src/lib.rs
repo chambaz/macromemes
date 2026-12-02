@@ -5,11 +5,13 @@
 //! Phoenix's order book in the same transaction; redeeming closes it and returns USDC.
 
 pub mod accounts;
+pub mod cpi;
 pub mod error;
 pub mod instructions;
 pub mod math;
 pub mod phoenix;
 pub mod state;
+pub mod venue;
 
 use pinocchio::account_info::AccountInfo;
 use pinocchio::program_error::ProgramError;
@@ -27,6 +29,7 @@ pub const MAX_CPI_ACCOUNTS: usize = 16;
 pub mod tag {
     pub const INITIALIZE_WORLDVIEW: u8 = 0;
     pub const VIEW_NAV: u8 = 1;
+    pub const MINT: u8 = 2;
 }
 
 entrypoint!(process_instruction);
@@ -40,6 +43,7 @@ pub fn process_instruction(program_id: &Pubkey, accounts: &[AccountInfo], data: 
     match tag {
         tag::INITIALIZE_WORLDVIEW => instructions::initialize::process(accounts, data),
         tag::VIEW_NAV => instructions::view_nav::process(accounts, data),
+        tag::MINT => instructions::mint::process(accounts, data),
         _ => Err(MacroMemesError::UnknownInstruction.into()),
     }
 }
