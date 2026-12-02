@@ -1,10 +1,10 @@
 import { PairVersus } from "@/components/pair-versus"
 import { loadFunding } from "@/lib/funding"
-import { loadTokenHistories } from "@/lib/history"
+import { loadHistories } from "@/lib/history"
 import { PAIRS } from "@/lib/worldviews"
 
 export default async function Home() {
-  const [histories, funding] = await Promise.all([loadTokenHistories(), loadFunding()])
+  const [histories, funding] = await Promise.all([loadHistories(), loadFunding()])
   return (
     <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-20">
       <div className="max-w-3xl">
@@ -23,13 +23,6 @@ export default async function Home() {
           <PairVersus key={pair.axis} pair={pair} histories={histories} funding={funding} />
         ))}
       </div>
-
-      <p className="mt-6 max-w-prose text-sm text-pretty text-muted-foreground">
-        All moves are at 2x. 24h is live from Phoenix; 7 days and 1 month come from the reference prices the perps track,
-        before funding. Rivals move exactly opposite each day, but daily moves compound, so over weeks their results
-        differ.
-        Funding is the average a week over the last 7 days on Phoenix: when one rival pays, the other earns the same.
-      </p>
     </div>
   )
 }

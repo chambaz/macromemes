@@ -18,6 +18,7 @@ export type FundingMap = Partial<Record<MarketSymbol, number>>
 
 type StatsResponse = { markets: { symbol: string; mark_price: number; prev_day_mark_price: number }[] }
 type MarketInfo = { symbol: string; marketStatus: string; takerFee: number }
+type Candle = { time: number; markClose: number; volume: number }
 type FundingOverview = {
   series: { symbol: string; points: { fundingAmountPerUnit: string; markPrice: string }[] }[]
 }
@@ -26,13 +27,15 @@ const HOURS_PER_WEEK = 7 * 24
 
 const MAX_ATTEMPTS = 4
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
 /** GET from the Phoenix API. Phoenix limits bursts of requests; on 429 this waits as told and retries. */
 async function get<T>(path: string): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     const response = await fetch(`${API}${path}`)
     if (response.status === 429 && attempt < MAX_ATTEMPTS) {
       const seconds = Number(response.headers.get("retry-after")) || 1
-      await new Promise((resolve) => setTimeout(resolve, seconds * 1000))
+      await sleep(seconds * 1000)
       continue
     }
     if (!response.ok) throw new Error(`Phoenix API ${path}: ${response.status}`)
@@ -75,6 +78,28 @@ export async function fetchFunding(markets: readonly MarketSymbol[]): Promise<Fu
     // field is rounded too coarsely for FX.)
     const hourly = points.map((point) => Number(point.fundingAmountPerUnit) / Number(point.markPrice))
     result[symbol] = (hourly.reduce((sum, rate) => sum + rate, 0) / hourly.length) * HOURS_PER_WEEK
+  }
+  return result
+}
+
+/** Gap between requests that stays inside Phoenix's burst limit. */
+const PACE_MS = 500
+
+/**
+ * Hourly mark closes of each market for the last `hours` hours, oldest first, keyed by UTC hour
+ * ("2026-12-01T05:00Z"). Fetched one market at a time, paced for Phoenix's rate limit. Hours before
+ * a market listed (zero-volume padding) are dropped.
+ */
+export async function fetchHourlyMarks(markets: readonly MarketSymbol[], hours: number) {
+  const result: Partial<Record<MarketSymbol, [string, number][]>> = {}
+  for (const [i, symbol] of markets.entries()) {
+    if (i > 0) await sleep(PACE_MS)
+    const candles = await get<Candle[]>(`/v1/candles/${symbol}?timeframe=1h&limit=${hours}`)
+    const firstTraded = candles.findIndex((candle) => candle.volume > 0)
+    if (firstTraded < 0) continue
+    result[symbol] = candles
+      .slice(firstTraded)
+      .map((candle) => [new Date(candle.time).toISOString().slice(0, 16) + "Z", candle.markClose])
   }
   return result
 }

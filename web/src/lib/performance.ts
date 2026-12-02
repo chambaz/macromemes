@@ -1,9 +1,9 @@
 import { LEVERAGE, type Leg, type MarketSymbol } from "@/lib/worldviews"
 
-/** Daily closes of a reference price, oldest first: [ISO date, close]. */
+/** Closes of a price, oldest first: [ISO date or UTC hour such as "2026-12-01T05:00Z", close]. */
 export type Closes = [string, number][]
 
-/** A token's value by day, starting at 1. */
+/** A token's value over time, starting at 1. */
 export type Point = [string, number]
 
 export type TokenHistory = {
@@ -15,8 +15,8 @@ export type TokenHistory = {
 const DAY_MS = 86_400_000
 
 /**
- * A token's value from its legs' daily closes: held at 2x and rebalanced daily, price moves only
- * (funding and fees are shown separately). A day counts when every listed leg has a close. Before a
+ * A token's value from its legs' closes: held at 2x and rebalanced at every close, price moves only
+ * (funding and fees are shown separately). A close counts when every listed leg has one. Before a
  * leg lists, its weight is spread over the listed legs on the same side.
  */
 export function tokenHistory(legs: Leg[], closes: Partial<Record<MarketSymbol, Closes>>): TokenHistory {
@@ -59,26 +59,23 @@ export function tokenHistory(legs: Leg[], closes: Partial<Record<MarketSymbol, C
   }
 }
 
-/** Change over the last `days` calendar days, or undefined if the history is shorter. */
+/** Change over the last `days` days, or undefined if the history is shorter. */
 export function change(points: Point[], days: number): number | undefined {
   if (points.length === 0) return undefined
-  const [lastDate, lastValue] = points[points.length - 1]
-  const cutoff = new Date(Date.parse(lastDate) - days * DAY_MS).toISOString().slice(0, 10)
-  const base = points.findLast(([date]) => date <= cutoff)
+  const [lastTime, lastValue] = points[points.length - 1]
+  const cutoff = Date.parse(lastTime) - days * DAY_MS
+  const base = points.findLast(([time]) => Date.parse(time) <= cutoff)
   if (!base || base[1] === 0) return undefined
   return lastValue / base[1] - 1
 }
 
-/** The points from `days` calendar days before the last one. */
+/**
+ * The points covering the last `days` days, starting from the same base point `change` measures
+ * from, so a chart rebased to its first point ends at `change`.
+ */
 export function lastDays(points: Point[], days: number): Point[] {
   if (points.length === 0) return points
-  const cutoff = new Date(Date.parse(points[points.length - 1][0]) - days * DAY_MS).toISOString().slice(0, 10)
-  return points.filter(([date]) => date >= cutoff)
-}
-
-/** Every point in the last year and one a week before that: enough for a chart, a fifth of the data. */
-export function thin(points: Point[]): Point[] {
-  const recent = lastDays(points, 365)
-  const older = points.slice(0, points.length - recent.length).filter((_, i) => i % 5 === 0)
-  return [...older, ...recent]
+  const cutoff = Date.parse(points[points.length - 1][0]) - days * DAY_MS
+  const start = points.findLastIndex(([time]) => Date.parse(time) <= cutoff)
+  return points.slice(Math.max(start, 0))
 }

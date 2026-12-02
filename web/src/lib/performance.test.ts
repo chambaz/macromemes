@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { change, lastDays, thin, tokenHistory, type Point } from "@/lib/performance"
+import { change, lastDays, tokenHistory } from "@/lib/performance"
 import type { Leg } from "@/lib/worldviews"
 
 describe("tokenHistory", () => {
@@ -69,17 +69,23 @@ describe("change", () => {
     expect(change([], 7)).toBeUndefined()
   })
 
-  it("keeps only the last days", () => {
+  it("keeps the last days from the same base point as change", () => {
     expect(lastDays(points, 7)).toEqual(points.slice(1))
+    expect(lastDays(points, 10)).toEqual(points)
+    const last = lastDays(points, 10)
+    expect(last.at(-1)![1] / last[0][1] - 1).toBeCloseTo(change(points, 10)!)
   })
 })
 
-describe("thin", () => {
-  it("keeps every point in the last year and every fifth before", () => {
-    const points: Point[] = Array.from({ length: 800 }, (_, i) => [new Date(Date.UTC(2024, 0, 1) + i * 86_400_000).toISOString().slice(0, 10), i])
-    const thinned = thin(points)
-    expect(thinned.at(-1)).toEqual(points.at(-1))
-    expect(thinned.filter(([date]) => date >= "2025-03-10")).toEqual(points.filter(([date]) => date >= "2025-03-10"))
-    expect(thinned.length).toBeLessThan(500)
+describe("hourly points", () => {
+  it("measures changes by the hour", () => {
+    const points: [string, number][] = [
+      ["2026-12-01T00:00Z", 1],
+      ["2026-12-01T12:00Z", 1.05],
+      ["2026-12-02T00:00Z", 1.1],
+      ["2026-12-02T06:00Z", 1.21],
+    ]
+    expect(change(points, 1)).toBeCloseTo(0.21)
+    expect(lastDays(points, 1).map(([time]) => time)).toEqual(["2026-12-01T00:00Z", "2026-12-01T12:00Z", "2026-12-02T00:00Z", "2026-12-02T06:00Z"])
   })
 })

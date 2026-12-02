@@ -5,3 +5,5 @@
 export const PROGRAM_LIVE = false
 
 export const REPO_URL = "https://github.com/chambaz/macromemes"
+
+export const AUTHOR_URL = "https://x.com/chambaz"

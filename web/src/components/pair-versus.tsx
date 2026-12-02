@@ -5,12 +5,11 @@ import { Sparkline } from "@/components/sparkline"
 import { fundingPerWeek } from "@/lib/basket"
 import { basketSummary, TONE_TEXT } from "@/lib/labels"
 import { formatPercent } from "@/lib/format"
+import type { Histories } from "@/lib/history"
 import { change, lastDays, type TokenHistory } from "@/lib/performance"
 import type { FundingMap } from "@/lib/phoenix"
 import { cn } from "@/lib/utils"
 import type { Pair, Worldview } from "@/lib/worldviews"
-
-type Histories = Record<string, TokenHistory> | undefined
 
 export function PairVersus({ pair, histories, funding }: { pair: Pair; histories: Histories; funding?: FundingMap }) {
   const [first, second] = pair.tokens
@@ -23,7 +22,7 @@ export function PairVersus({ pair, histories, funding }: { pair: Pair; histories
         <p className="text-base text-muted-foreground sm:text-sm">{pair.question}</p>
       </div>
       <div className="relative grid md:grid-cols-2">
-        <TokenSide worldview={first} history={histories?.[first.symbol]} funding={funding} />
+        <TokenSide worldview={first} daily={histories.daily?.[first.symbol]} hourly={histories.hourly?.[first.symbol]} funding={funding} />
         <div
           aria-hidden="true"
           className="absolute top-1/2 left-1/2 hidden size-11 -translate-1/2 place-items-center rounded-full bg-background font-display text-xs font-semibold text-muted-foreground ring-1 ring-border md:grid"
@@ -32,7 +31,8 @@ export function PairVersus({ pair, histories, funding }: { pair: Pair; histories
         </div>
         <TokenSide
           worldview={second}
-          history={histories?.[second.symbol]}
+          daily={histories.daily?.[second.symbol]}
+          hourly={histories.hourly?.[second.symbol]}
           funding={funding}
           className="border-t border-border md:border-t-0 md:border-l"
         />
@@ -43,16 +43,18 @@ export function PairVersus({ pair, histories, funding }: { pair: Pair; histories
 
 function TokenSide({
   worldview,
-  history,
+  daily,
+  hourly,
   funding,
   className,
 }: {
   worldview: Worldview
-  history?: TokenHistory
+  daily?: TokenHistory
+  hourly?: TokenHistory
   funding?: FundingMap
   className?: string
 }) {
-  const recent = history && lastDays(history.points, 30)
+  const recent = daily && lastDays(daily.points, 30)
   return (
     <Link
       href={`/${worldview.symbol.toLowerCase()}`}
@@ -79,13 +81,13 @@ function TokenSide({
           <div>
             <dt className="text-muted-foreground">7 days</dt>
             <dd className="mt-1 text-base">
-              <Signed value={history && change(history.points, 7)} />
+              <Signed value={hourly && change(hourly.points, 7)} />
             </dd>
           </div>
           <div>
-            <dt className="text-muted-foreground">1 month</dt>
+            <dt className="text-muted-foreground">30 days</dt>
             <dd className="mt-1 text-base">
-              <Signed value={history && change(history.points, 30)} />
+              <Signed value={daily && change(daily.points, 30)} />
             </dd>
           </div>
         </dl>

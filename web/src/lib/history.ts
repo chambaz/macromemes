@@ -1,9 +1,12 @@
 import { cacheLife } from "next/cache"
 import { tokenHistory, type Closes, type TokenHistory } from "@/lib/performance"
+import { fetchHourlyMarks } from "@/lib/phoenix"
 import { MARKETS, WORLDVIEWS, type MarketSymbol } from "@/lib/worldviews"
 
-/** Start of the history the charts can show. */
-const FROM = Date.UTC(2015, 0, 1) / 1000
+const SYMBOLS = Object.keys(MARKETS) as MarketSymbol[]
+
+/** Hours of Phoenix marks to fetch: 7 days, plus a margin. */
+const HOURS = 8 * 24
 
 type ChartResponse = {
   chart: {
@@ -15,11 +18,11 @@ type ChartResponse = {
   }
 }
 
-/** Daily closes of a Yahoo Finance ticker since 2015, each dated in its exchange's time zone. */
-async function fetchCloses(ticker: string): Promise<Closes> {
+/** Daily closes of a Yahoo Finance ticker for the last 3 months, each dated in its exchange's time zone. */
+async function fetchDailyCloses(ticker: string): Promise<Closes> {
   "use cache"
   cacheLife("hours")
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?period1=${FROM}&period2=9999999999&interval=1d`
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?range=3mo&interval=1d`
   const response = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } })
   if (!response.ok) throw new Error(`Yahoo Finance ${ticker}: ${response.status}`)
   const result = ((await response.json()) as ChartResponse).chart.result?.[0]
@@ -36,25 +39,40 @@ async function fetchCloses(ticker: string): Promise<Closes> {
 }
 
 /**
- * Each worldview's value since 2015 from the reference prices its perps track, refreshed hourly.
- * Throws if any reference price is unavailable.
+ * Each worldview's daily value from the reference prices its perps track, refreshed hourly. Phoenix's
+ * markets are too new for 30 days of their own history. Throws if any reference price is unavailable.
  */
-export async function getTokenHistories(): Promise<Record<string, TokenHistory>> {
+async function getDailyHistories(): Promise<Record<string, TokenHistory>> {
   "use cache"
   cacheLife("hours")
-  const symbols = Object.keys(MARKETS) as MarketSymbol[]
   const closes = Object.fromEntries(
-    await Promise.all(symbols.map(async (symbol) => [symbol, await fetchCloses(MARKETS[symbol].reference)] as const)),
+    await Promise.all(SYMBOLS.map(async (symbol) => [symbol, await fetchDailyCloses(MARKETS[symbol].reference)] as const)),
   )
   return Object.fromEntries(WORLDVIEWS.map((worldview) => [worldview.symbol, tokenHistory(worldview.legs, closes)]))
 }
 
-/** The histories, or undefined if Yahoo Finance is unavailable, so pages still render without them. */
-export async function loadTokenHistories(): Promise<Record<string, TokenHistory> | undefined> {
-  try {
-    return await getTokenHistories()
-  } catch (error) {
-    console.error("Token histories are unavailable:", error)
-    return undefined
+/** Each worldview's hourly value over the last week, from Phoenix's mark prices, refreshed every 5 minutes. */
+async function getHourlyHistories(): Promise<Record<string, TokenHistory>> {
+  "use cache"
+  cacheLife({ stale: 60, revalidate: 300, expire: 3600 })
+  const marks = await fetchHourlyMarks(SYMBOLS, HOURS)
+  return Object.fromEntries(WORLDVIEWS.map((worldview) => [worldview.symbol, tokenHistory(worldview.legs, marks)]))
+}
+
+export type Histories = {
+  /** Daily, from reference prices: for 30 days. */
+  daily?: Record<string, TokenHistory>
+  /** Hourly, from Phoenix marks: for 24 hours and 7 days. */
+  hourly?: Record<string, TokenHistory>
+}
+
+/** Both histories. Either is undefined if its source is unavailable, so pages still render. */
+export async function loadHistories(): Promise<Histories> {
+  const [daily, hourly] = await Promise.allSettled([getDailyHistories(), getHourlyHistories()])
+  if (daily.status === "rejected") console.error("Daily histories are unavailable:", daily.reason)
+  if (hourly.status === "rejected") console.error("Hourly histories are unavailable:", hourly.reason)
+  return {
+    daily: daily.status === "fulfilled" ? daily.value : undefined,
+    hourly: hourly.status === "fulfilled" ? hourly.value : undefined,
   }
 }

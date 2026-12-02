@@ -1,15 +1,27 @@
-import { REPO_URL } from "@/lib/config"
+import { GitHubIcon } from "@/components/github-icon"
+import { Button } from "@/components/ui/button"
+import { AUTHOR_URL, REPO_URL } from "@/lib/config"
 
 export function SiteFooter() {
   return (
     <footer className="border-t border-border">
-      <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-8 text-sm text-muted-foreground sm:flex-row sm:justify-between sm:px-6">
-        <p className="max-w-prose text-pretty">
-          Not audited. A token tracks a view; it does not promise to win. Live data from Phoenix.
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-6 sm:px-6">
+        <p className="text-base text-muted-foreground sm:text-sm">
+          Built by{" "}
+          <a href={AUTHOR_URL} target="_blank" rel="noreferrer" className="text-foreground hover:underline">
+            @chambaz
+          </a>
         </p>
-        <a href={REPO_URL} target="_blank" rel="noreferrer" className="hover:text-foreground">
-          Source on GitHub
-        </a>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="relative"
+          nativeButton={false}
+          render={<a href={REPO_URL} target="_blank" rel="noreferrer" aria-label="View on GitHub" />}
+        >
+          <GitHubIcon className="size-5" />
+          <span aria-hidden="true" className="absolute top-1/2 left-1/2 size-[max(100%,3rem)] -translate-1/2 pointer-fine:hidden" />
+        </Button>
       </div>
     </footer>
   )

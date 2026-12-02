@@ -9,12 +9,29 @@ import { formatChange } from "@/lib/format"
 import { lastDays, type Point } from "@/lib/performance"
 import type { Tone } from "@/lib/worldviews"
 
-type Series = { symbol: string; name: string; tone: Tone; points: Point[] }
+/** A token's history: hourly Phoenix marks for 24H and 7D, daily reference prices for 30D. */
+type Series = { symbol: string; name: string; tone: Tone; hourly?: Point[]; daily?: Point[] }
 
-const RANGES = { "1M": 30, "3M": 90, "1Y": 365, All: Infinity } as const
+const RANGES = {
+  "24H": { days: 1, source: "hourly" },
+  "7D": { days: 7, source: "hourly" },
+  "30D": { days: 30, source: "daily" },
+} as const
 type Range = keyof typeof RANGES
 
 const TONE_COLOR: Record<Tone, string> = { a: "var(--side-a)", b: "var(--side-b)" }
+
+/** Hourly points in the reader's time zone; daily points are calendar days, so they print in UTC. */
+function formatTime(time: string | undefined, range: Range, use: "tick" | "label") {
+  if (!time) return ""
+  const hourly = RANGES[range].source === "hourly"
+  const options: Intl.DateTimeFormatOptions = hourly
+    ? use === "tick" && range === "24H"
+      ? { hour: "numeric" }
+      : { month: "short", day: "numeric", ...(use === "label" && { hour: "numeric" }) }
+    : { month: "short", day: "numeric", timeZone: "UTC" }
+  return new Date(time).toLocaleString("en-US", options)
+}
 
 function rebase(points: Point[]): Point[] {
   const base = points[0]?.[1]
@@ -23,16 +40,15 @@ function rebase(points: Point[]): Point[] {
 
 /** The token against its rival over a chosen range, as the change from the start of the range. */
 export function PerformanceChart({ token, rival }: { token: Series; rival: Series }) {
-  const [range, setRange] = useState<Range>("3M")
-  const days = RANGES[range]
-  const tokenPoints = rebase(days === Infinity ? token.points : lastDays(token.points, days))
-  const rivalByDate = new Map(rebase(days === Infinity ? rival.points : lastDays(rival.points, days)))
+  const [range, setRange] = useState<Range>("30D")
+  const { days, source } = RANGES[range]
+  const tokenPoints = rebase(lastDays(token[source] ?? [], days))
+  const rivalByDate = new Map(rebase(lastDays(rival[source] ?? [], days)))
   const rows = tokenPoints.map(([date, value]) => ({ date, [token.symbol]: value, [rival.symbol]: rivalByDate.get(date) }))
   const config = {
     [token.symbol]: { label: token.name, color: TONE_COLOR[token.tone] },
     [rival.symbol]: { label: rival.name, color: TONE_COLOR[rival.tone] },
   } satisfies ChartConfig
-  const short = days <= 90
 
   return (
     <div>
@@ -50,6 +66,9 @@ export function PerformanceChart({ token, rival }: { token: Series; rival: Serie
           </TabsList>
         </Tabs>
       </div>
+      {rows.length < 2 ? (
+        <p className="mt-4 flex h-72 items-center justify-center text-muted-foreground">This history is unavailable right now.</p>
+      ) : (
       <ChartContainer config={config} className="mt-4 aspect-auto h-72 w-full">
         <LineChart data={rows} margin={{ left: 4, right: 4, top: 8 }}>
           <CartesianGrid vertical={false} />
@@ -58,19 +77,13 @@ export function PerformanceChart({ token, rival }: { token: Series; rival: Serie
             tickLine={false}
             axisLine={false}
             minTickGap={48}
-            tickFormatter={(date: string) =>
-              short
-                ? new Date(date).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
-                : range === "1Y"
-                  ? new Date(date).toLocaleDateString("en-US", { month: "short", year: "2-digit", timeZone: "UTC" })
-                  : date.slice(0, 4)
-            }
+            tickFormatter={(time: string) => formatTime(time, range, "tick")}
           />
           <YAxis tickLine={false} axisLine={false} width={56} tickFormatter={(value: number) => formatChange(value, 0)} />
           <ChartTooltip
             content={
               <ChartTooltipContent
-                labelFormatter={(_, payload) => payload[0]?.payload.date}
+                labelFormatter={(_, payload) => formatTime(payload[0]?.payload.date, range, "label")}
                 formatter={(value, name) => (
                   <div className="flex w-full justify-between gap-4">
                     <span className="text-muted-foreground">{config[name as string]?.label}</span>
@@ -91,6 +104,7 @@ export function PerformanceChart({ token, rival }: { token: Series; rival: Serie
           />
         </LineChart>
       </ChartContainer>
+      )}
       <div className="mt-3 flex gap-4 text-sm text-muted-foreground">
         {[token, rival].map((series) => (
           <span key={series.symbol} className="inline-flex items-center gap-1.5">

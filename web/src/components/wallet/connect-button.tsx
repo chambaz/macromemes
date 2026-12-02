@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuTrigger,
@@ -85,21 +86,23 @@ function ConnectedMenu({ wallet, address }: { wallet: UiWallet; address: string 
         <ChevronDownIcon data-icon="inline-end" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuLabel className="flex items-center gap-1.5">
-          <WalletIcon className="size-3.5" />
-          {wallet.name}
-        </DropdownMenuLabel>
-        <DropdownMenuItem
-          onClick={() => {
-            select(undefined)
-            disconnect().catch(() => {
-              // The wallet keeps its own authorization; forgetting it here is enough.
-            })
-          }}
-        >
-          <LogOutIcon />
-          Disconnect
-        </DropdownMenuItem>
+        <DropdownMenuGroup>
+          <DropdownMenuLabel className="flex items-center gap-1.5">
+            <WalletIcon className="size-3.5" />
+            {wallet.name}
+          </DropdownMenuLabel>
+          <DropdownMenuItem
+            onClick={() => {
+              select(undefined)
+              disconnect().catch(() => {
+                // The wallet keeps its own authorization; forgetting it here is enough.
+              })
+            }}
+          >
+            <LogOutIcon />
+            Disconnect
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   )
