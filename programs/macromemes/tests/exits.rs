@@ -299,3 +299,23 @@ fn a_large_redeem_leaves_both_accounts_at_target_leverage() {
     let cross = account_margin(&mut world.context, trader_key(SYMBOL, CROSS_SUBACCOUNT));
     assert_eq!(cross.is_liquidatable, 0);
 }
+
+#[test]
+fn a_partial_redeem_below_the_minimum_is_rejected() {
+    let mut world = world(Shape::ShortIsolated);
+    // About $1 of Alice's $100: below the $10 minimum, and not her whole balance.
+    let ix = redeem_ix(
+        &world.context,
+        SYMBOL,
+        MARKETS,
+        true,
+        &world.alice,
+        world.alice_shares / 100,
+        0,
+    );
+    let name = world.alice.name.clone();
+    assert_eq!(
+        expect_custom_error(&mut world.context, with_compute_budget(ix), &name),
+        MacroMemesError::RedeemTooSmall as u32
+    );
+}
