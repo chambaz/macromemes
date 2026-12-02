@@ -11,6 +11,10 @@
  *   pnpm ops nav <SYMBOL>
  *
  * Environment: RPC_URL (default: public mainnet), KEYPAIR (default: ../.local/keys/payer.json).
+ *
+ * The payer key becomes the worldview's admin and keeper. Mint and redeem send with a floor of 99%
+ * of what their simulation delivered. If a lookup table extend fails, rerun `table`: the new table's
+ * rent stays with the old one until it is closed.
  */
 import { readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
@@ -21,7 +25,7 @@ import {
   getExtendLookupTableInstruction,
 } from "@solana-program/address-lookup-table"
 import { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget"
-import { getCreateAssociatedTokenIdempotentInstructionAsync } from "@solana-program/token"
+import { getCreateAssociatedTokenIdempotentInstructionAsync, getTokenDecoder } from "@solana-program/token"
 import {
   appendTransactionMessageInstructions,
   compressTransactionMessageUsingAddressLookupTables,
@@ -84,10 +88,16 @@ function worldviewArg(): Worldview {
   return worldview
 }
 
+/** The worldview's accounts. Once it is initialized, its legs come from its account on chain, so a
+ * change to `worldviews.ts` cannot desynchronize trading commands. */
 async function context(worldview: Worldview) {
   const exchange = await fetchExchange()
-  const accounts = await worldviewAccounts(worldview.symbol, programLegs(worldview, exchange), exchange)
-  return { exchange, accounts }
+  const configured = await worldviewAccounts(worldview.symbol, programLegs(worldview, exchange), exchange)
+  const { value } = await rpc.getAccountInfo(configured.worldview, { encoding: "base64" }).send()
+  if (!value) return { exchange, accounts: configured, initialized: false }
+  const state = worldviewCodec.decode(getBase64Encoder().encode(value.data[0]))
+  const legs = state.legs.slice(0, state.legCount)
+  return { exchange, accounts: await worldviewAccounts(worldview.symbol, legs, exchange), initialized: true }
 }
 
 async function lookupTables(symbol: string): Promise<Record<Address, Address[]>> {
@@ -97,9 +107,16 @@ async function lookupTables(symbol: string): Promise<Record<Address, Address[]>>
   return { [table]: [...account.data.addresses] }
 }
 
-/** Builds, signs and simulates a transaction; sends it with --send. */
-async function run(label: string, signer: KeyPairSigner, instructions: Instruction[], tables: Record<Address, Address[]> = {}) {
-  const build = async (units: number) => {
+/** Builds, signs and simulates a transaction; sends it with --send. `watch` is a token account whose
+ * balance after the simulation is returned, so callers can set a floor from the quote. */
+async function run(
+  label: string,
+  signer: KeyPairSigner,
+  instructions: Instruction[],
+  tables: Record<Address, Address[]> = {},
+  options: { watch?: Address; sendInstructions?: (simulated: bigint) => Instruction[] } = {},
+) {
+  const build = async (units: number, body: Instruction[]) => {
     const { value: blockhash } = await rpc.getLatestBlockhash().send()
     const message = pipe(
       createTransactionMessage({ version: 0 }),
@@ -110,7 +127,7 @@ async function run(label: string, signer: KeyPairSigner, instructions: Instructi
           [
             getSetComputeUnitLimitInstruction({ units }),
             getSetComputeUnitPriceInstruction({ microLamports: PRIORITY_MICRO_LAMPORTS }),
-            ...instructions,
+            ...body,
           ],
           m,
         ),
@@ -119,12 +136,17 @@ async function run(label: string, signer: KeyPairSigner, instructions: Instructi
     return signTransactionMessageWithSigners(message)
   }
 
-  let transaction = await build(1_400_000)
+  let transaction = await build(1_400_000, instructions)
   const wire = getBase64EncodedWireTransaction(transaction)
   const bytes = getBase64Encoder().encode(wire).length
   console.log(`${label}: ${bytes} bytes${bytes > MAX_TRANSACTION_BYTES ? " (too large: create the lookup table first)" : ""}`)
   const { value: simulation } = await rpc
-    .simulateTransaction(wire, { encoding: "base64", sigVerify: false, replaceRecentBlockhash: true })
+    .simulateTransaction(wire, {
+      encoding: "base64",
+      sigVerify: false,
+      replaceRecentBlockhash: true,
+      accounts: { addresses: options.watch ? [options.watch] : [], encoding: "base64" },
+    })
     .send()
   if (simulation.err) {
     console.log(simulation.logs?.slice(-12).join("\n"))
@@ -132,15 +154,27 @@ async function run(label: string, signer: KeyPairSigner, instructions: Instructi
   }
   const units = Number(simulation.unitsConsumed ?? 1_400_000n)
   console.log(`${label}: simulation ok, ${units.toLocaleString()} compute units`)
-  if (!send) return simulation
-  transaction = await build(Math.min(1_400_000, Math.ceil(units * 1.15) + 1_000))
+  const watched = simulation.accounts[0]
+  const simulatedBalance = watched ? getTokenDecoder().decode(getBase64Encoder().encode(watched.data[0])).amount : 0n
+  if (!send) return { simulation, simulatedBalance }
+  const body = options.sendInstructions ? options.sendInstructions(simulatedBalance) : instructions
+  transaction = await build(Math.min(1_400_000, Math.ceil(units * 1.15) + 1_000), body)
   const rpcSubscriptions = createSolanaRpcSubscriptions(RPC_URL.replace(/^http/, "ws"))
   await sendAndConfirmTransactionFactory({ rpc, rpcSubscriptions })(transaction as Parameters<ReturnType<typeof sendAndConfirmTransactionFactory>>[0], {
     commitment: "confirmed",
   })
   console.log(`${label}: confirmed https://solscan.io/tx/${getSignatureFromTransaction(transaction)}`)
-  return simulation
+  return { simulation, simulatedBalance }
 }
+
+/** Token balance of an account, or 0 if it does not exist yet. */
+async function tokenBalance(account: Address) {
+  return (await exists(account)) ? BigInt((await rpc.getTokenAccountBalance(account).send()).value.amount) : 0n
+}
+
+/** Accept at most 1% less than the simulation delivered. */
+const FLOOR_BPS = 9_900n
+const floor = (amount: bigint) => (amount * FLOOR_BPS) / 10_000n
 
 async function exists(address: Address) {
   const { value } = await rpc.getAccountInfo(address, { encoding: "base64", dataSlice: { offset: 0, length: 0 } }).send()
@@ -191,8 +225,15 @@ async function plan() {
   }
 }
 
+/** Phoenix's collateral mint on mainnet. Initialize creates the vaults for these mints for good. */
+const PHOENIX_COLLATERAL_MINT = "PhUsd11YkbjSaWjFncfAAmatntsjx3MgDR9B6g1ks3A"
+
 async function init(worldview: Worldview) {
-  const { exchange, accounts } = await context(worldview)
+  const { exchange, accounts, initialized } = await context(worldview)
+  if (initialized) throw new Error(`${worldview.symbol} is already initialized`)
+  if (exchange.collateralMint !== PHOENIX_COLLATERAL_MINT) {
+    throw new Error(`Phoenix reports collateral mint ${exchange.collateralMint}, not ${PHOENIX_COLLATERAL_MINT}: stopping`)
+  }
   const signer = await payer()
   const ix = await initializeInstruction(exchange, signer, accounts, {
     keeper: signer.address,
@@ -245,22 +286,31 @@ async function mint(worldview: Worldview, usdc: number) {
   const signer = await payer()
   const user = await userAccounts(signer, accounts)
   const usdcIn = BigInt(Math.round(usdc * ATOMS_PER_USDC))
-  // Fails rather than mint less than 97% of the deposit's value at launch prices: two legs' worth
-  // of 1% slippage plus fees. The program also caps each order at max slippage from the index.
-  const minShares = (usdcIn * 97n) / 100n
-  const ix = mintInstruction(exchange, accounts, signer, user.usdc, user.shares, usdcIn, minShares)
-  await run(`mint ${usd(usdcIn)} of ${worldview.symbol}`, signer, [user.createShares, ix], await lookupTables(worldview.symbol))
+  const held = await tokenBalance(user.shares)
+  const ix = (minShares: bigint) => mintInstruction(exchange, accounts, signer, user.usdc, user.shares, usdcIn, minShares)
+  const { simulatedBalance } = await run(`mint ${usd(usdcIn)} of ${worldview.symbol}`, signer, [user.createShares, ix(1n)], await lookupTables(worldview.symbol), {
+    watch: user.shares,
+    // Send with a floor of 99% of the shares the simulation minted.
+    sendInstructions: (balance) => [user.createShares, ix(floor(balance - held))],
+  })
+  console.log(`quote: ${usd(simulatedBalance - held)} shares; sends with a floor of ${usd(floor(simulatedBalance - held))}`)
 }
 
 async function redeem(worldview: Worldview, amount: string) {
   const { exchange, accounts } = await context(worldview)
   const signer = await payer()
   const user = await userAccounts(signer, accounts)
-  const balance = BigInt((await rpc.getTokenAccountBalance(user.shares).send()).value.amount)
+  const balance = await tokenBalance(user.shares)
   const shares = amount === "all" ? balance : BigInt(Math.round(Number(amount) * ATOMS_PER_USDC))
   if (shares === 0n || shares > balance) throw new Error(`hold ${balance} share atoms; cannot redeem ${shares}`)
-  const ix = redeemInstruction(exchange, accounts, signer, user.shares, user.usdc, shares, 1n)
-  await run(`redeem ${shares} share atoms of ${worldview.symbol}`, signer, [ix], await lookupTables(worldview.symbol))
+  const usdcBefore = await tokenBalance(user.usdc)
+  const ix = (minUsdc: bigint) => redeemInstruction(exchange, accounts, signer, user.shares, user.usdc, shares, minUsdc)
+  const { simulatedBalance } = await run(`redeem ${usd(shares)} shares of ${worldview.symbol}`, signer, [ix(1n)], await lookupTables(worldview.symbol), {
+    watch: user.usdc,
+    // Send with a floor of 99% of the USDC the simulation paid.
+    sendInstructions: (balance) => [ix(floor(balance - usdcBefore))],
+  })
+  console.log(`quote: ${usd(simulatedBalance - usdcBefore)} USDC; sends with a floor of ${usd(floor(simulatedBalance - usdcBefore))}`)
 }
 
 async function rebalance(worldview: Worldview) {
@@ -275,7 +325,7 @@ async function nav(worldview: Worldview) {
   if (!value) throw new Error(`${worldview.symbol} is not initialized`)
   const state = worldviewCodec.decode(getBase64Encoder().encode(value.data[0]))
   console.log(`${worldview.symbol}: paused ${state.paused}, cap ${usd(state.depositCap)}, min mint ${usd(state.minMint)}, ${state.legCount} legs`)
-  const simulation = await run(`view_nav ${worldview.symbol}`, await payer(), [viewNavInstruction(exchange, accounts)], await lookupTables(worldview.symbol))
+  const { simulation } = await run(`view_nav ${worldview.symbol}`, await payer(), [viewNavInstruction(exchange, accounts)], await lookupTables(worldview.symbol))
   const data = simulation.returnData?.data[0]
   if (!data) throw new Error("view_nav returned no data")
   const view = navCodec.decode(getBase64Encoder().encode(data))
