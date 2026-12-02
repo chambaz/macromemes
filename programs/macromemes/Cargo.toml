@@ -20,6 +20,8 @@ indexmap         = "=2.14.2"
 proc-macro-crate = "=3.4.0"
 toml_parser      = "=1.0.6"
 zeroize          = "=1.8.2"
+pinocchio-system = "0.3"
+pinocchio-token = "0.4"
 
 [dev-dependencies]
 phoenix-rise                   = { version = "=0.14.0", default-features = false, features = ["core"] }

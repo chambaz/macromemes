@@ -4,7 +4,10 @@
 //! two-leg basket at a fixed leverage. Minting opens the minter's share of the basket on
 //! Phoenix's order book in the same transaction; redeeming closes it and returns USDC.
 
+pub mod accounts;
 pub mod error;
+pub mod instructions;
+pub mod state;
 
 use pinocchio::account_info::AccountInfo;
 use pinocchio::program_error::ProgramError;
@@ -15,19 +18,24 @@ use crate::error::MacroMemesError;
 
 pinocchio_pubkey::declare_id!("7ti5pmbDufcf9BZh6XNMcEcsBi7asox1GNvX4e5HqaFE");
 
+/// Upper bound on accounts in one Phoenix CPI. Keeps scratch buffers within the BPF stack.
+pub const MAX_CPI_ACCOUNTS: usize = 16;
+
+/// Instruction tags: the first byte of instruction data.
+pub mod tag {
+    pub const INITIALIZE_WORLDVIEW: u8 = 0;
+}
+
 entrypoint!(process_instruction);
 
-pub fn process_instruction(
-    program_id: &Pubkey,
-    _accounts: &[AccountInfo],
-    data: &[u8],
-) -> ProgramResult {
+pub fn process_instruction(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     if program_id != &ID {
         return Err(ProgramError::IncorrectProgramId);
     }
     // The first byte of instruction data selects the instruction.
-    let (&tag, _rest) = data.split_first().ok_or(MacroMemesError::UnknownInstruction)?;
+    let (&tag, data) = data.split_first().ok_or(MacroMemesError::UnknownInstruction)?;
     match tag {
+        tag::INITIALIZE_WORLDVIEW => instructions::initialize::process(accounts, data),
         _ => Err(MacroMemesError::UnknownInstruction.into()),
     }
 }

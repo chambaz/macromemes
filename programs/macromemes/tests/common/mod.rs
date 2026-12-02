@@ -4,11 +4,29 @@
 
 use std::path::PathBuf;
 
-use phoenix_rise_litesvm_test::{
-    SdkLocalnetContext, SdkLocalnetProgram, default_sdk_localnet_fixture,
-    find_sdk_localnet_program_paths,
+use borsh::BorshSerialize;
+use macromemes::instructions::initialize::InitializeParams;
+use macromemes::state::{
+    CROSS_SUBACCOUNT, ISOLATED_SUBACCOUNT, Leg, mint_address, phoenix_trader_address, worldview_address,
 };
+use phoenix_rise::ix::constants::{
+    PHOENIX_GLOBAL_CONFIGURATION, PHOENIX_LOG_AUTHORITY, PHOENIX_PROGRAM_ID, SPL_TOKEN_PROGRAM_ID,
+    SYSTEM_PROGRAM_ID,
+};
+use phoenix_rise::ix::register_trader::{RegisterTraderParams, create_register_trader_ix};
+use phoenix_rise_litesvm_test::{
+    SdkLocalnetContext, SdkLocalnetProgram, default_sdk_localnet_fixture, find_sdk_localnet_program_paths,
+    parse_pubkey, parse_pubkeys,
+};
+use solana_instruction::error::InstructionError;
+use solana_instruction::{AccountMeta, Instruction};
 use solana_pubkey::Pubkey;
+use solana_transaction_error::TransactionError;
+
+/// Fixture market asset ids, in fixture order.
+pub const BTC: u32 = 0;
+pub const ETH: u32 = 1;
+pub const SOL: u32 = 2;
 
 pub fn program_id() -> Pubkey {
     Pubkey::new_from_array(macromemes::ID)
@@ -19,7 +37,11 @@ pub fn setup() -> SdkLocalnetContext {
     let phoenix = find_sdk_localnet_program_paths()
         .expect("Phoenix binaries missing: run tests from the repo so .cargo/config.toml applies");
     let ours = program_so();
-    assert!(ours.exists(), "missing {}: run `cargo build-sbf` first", ours.display());
+    assert!(
+        ours.exists(),
+        "missing {}: run `cargo build-sbf` first",
+        ours.display()
+    );
 
     let mut context = SdkLocalnetContext::new_with_programs(
         default_sdk_localnet_fixture().expect("fixture"),
@@ -33,4 +55,125 @@ pub fn setup() -> SdkLocalnetContext {
 
 fn program_so() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/deploy/macromemes.so")
+}
+
+pub fn key(bytes: [u8; 32]) -> Pubkey {
+    Pubkey::new_from_array(bytes)
+}
+
+pub fn worldview_key(symbol: &str) -> Pubkey {
+    key(worldview_address(symbol.as_bytes()).0)
+}
+
+pub fn mint_key(symbol: &str) -> Pubkey {
+    key(mint_address(&worldview_address(symbol.as_bytes()).0).0)
+}
+
+pub fn trader_key(symbol: &str, subaccount: u8) -> Pubkey {
+    key(phoenix_trader_address(
+        &worldview_address(symbol.as_bytes()).0,
+        subaccount,
+    ))
+}
+
+/// Registers the worldview PDA's cross-margin Phoenix account. On mainnet Phoenix's onboarding
+/// API does this; the local fixture exchange is not gated, so a plain RegisterTrader is enough.
+pub fn register_cross_trader(context: &mut SdkLocalnetContext, symbol: &str) {
+    let ix: Instruction = create_register_trader_ix(
+        RegisterTraderParams::builder()
+            .payer(context.signer_pubkey("payer"))
+            .trader(worldview_key(symbol))
+            .trader_account(trader_key(symbol, CROSS_SUBACCOUNT))
+            .max_positions(32)
+            .trader_pda_index(0)
+            .subaccount_index(CROSS_SUBACCOUNT)
+            .build()
+            .unwrap(),
+    )
+    .unwrap()
+    .into();
+    context.send_instructions(vec![ix], "payer", "register-cross-trader");
+}
+
+pub fn leg(
+    context: &SdkLocalnetContext,
+    market: &str,
+    asset_id: u32,
+    weight_bps: i16,
+    subaccount: u8,
+) -> Leg {
+    let market = context.market(market);
+    Leg {
+        asset_id,
+        orderbook: parse_pubkey(&market.orderbook).unwrap().to_bytes(),
+        spline: parse_pubkey(&market.spline).unwrap().to_bytes(),
+        weight_bps,
+        subaccount,
+    }
+}
+
+pub fn params(symbol: &str, keeper: Pubkey, legs: [Leg; 2]) -> InitializeParams {
+    InitializeParams {
+        symbol: symbol.as_bytes().to_vec(),
+        keeper: keeper.to_bytes(),
+        leverage_bps: 20_000,
+        max_slippage_bps: 100,
+        deposit_cap: 5_000_000_000,
+        min_mint: 10_000_000,
+        legs,
+        global_trader_index_count: 0,
+    }
+}
+
+pub fn initialize_ix(
+    context: &SdkLocalnetContext,
+    admin: Pubkey,
+    mut params: InitializeParams,
+) -> Instruction {
+    let symbol = String::from_utf8(params.symbol.clone()).unwrap();
+    let mut accounts = vec![
+        AccountMeta::new(admin, true),
+        AccountMeta::new(worldview_key(&symbol), false),
+        AccountMeta::new(mint_key(&symbol), false),
+        AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+        AccountMeta::new_readonly(SPL_TOKEN_PROGRAM_ID, false),
+    ];
+    if params
+        .legs
+        .iter()
+        .any(|leg| leg.subaccount == ISOLATED_SUBACCOUNT)
+    {
+        let gti = parse_pubkeys(&context.fixture.addresses.global_trader_index);
+        params.global_trader_index_count = gti.len() as u8;
+        accounts.extend([
+            AccountMeta::new_readonly(*PHOENIX_PROGRAM_ID, false),
+            AccountMeta::new_readonly(*PHOENIX_LOG_AUTHORITY, false),
+            AccountMeta::new(*PHOENIX_GLOBAL_CONFIGURATION, false),
+            AccountMeta::new(trader_key(&symbol, CROSS_SUBACCOUNT), false),
+            AccountMeta::new(trader_key(&symbol, ISOLATED_SUBACCOUNT), false),
+        ]);
+        accounts.extend(gti.into_iter().map(|k| AccountMeta::new(k, false)));
+    }
+    program_ix(macromemes::tag::INITIALIZE_WORLDVIEW, &params, accounts)
+}
+
+pub fn program_ix<P: BorshSerialize>(tag: u8, params: &P, accounts: Vec<AccountMeta>) -> Instruction {
+    let mut data = vec![tag];
+    params.serialize(&mut data).unwrap();
+    Instruction {
+        program_id: program_id(),
+        accounts,
+        data,
+    }
+}
+
+/// Sends instructions and returns the program error code of the failing instruction.
+pub fn expect_custom_error(context: &mut SdkLocalnetContext, ixs: Vec<Instruction>, payer: &str) -> u32 {
+    match context.try_send_instructions_with_metadata(ixs, payer) {
+        Ok(_) => panic!("transaction should fail"),
+        Err(failure) => match failure.err {
+            TransactionError::InstructionError(_, InstructionError::Custom(code)) => code,
+            other => panic!("unexpected error {other:?}\n{}", failure.meta.logs.join("\n")),
+        },
+    }
 }
