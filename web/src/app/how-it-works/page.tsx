@@ -49,14 +49,26 @@ export default function HowItWorks() {
           </p>
         </Section>
 
-        <Section title="Funding">
+        <Section title="Funding sets the odds">
           <p>
-            Perps pay or charge funding every hour, to keep their price close to the market they track. Over a few months
-            it can be as large as the move you bet on, so each token shows it openly: its average a week over the last 7
-            days.
+            Perps pay or charge funding every hour, to keep their price close to the market they track. When most traders
+            hold one side, that side pays the other.
           </p>
           <p>
-            Rivals hold opposite positions, so when one token pays funding, its rival earns about the same rate.
+            So in each pair, the token that pays funding is the <strong className="text-down">favorite</strong>: it backs
+            the view the crowd already holds, and it gains only if the world moves further than the crowd expects. Its
+            rival is the <strong className="text-up">underdog</strong>: it earns about the same rate, so it is paid to
+            wait, and it wins outright if the crowd is wrong. When the crowd changes its mind, funding flips, and so do
+            the odds.
+          </p>
+          <p>
+            One part does not flip. Phoenix&apos;s funding includes an interest charge that longs pay even when neither
+            side is crowded: about 5.5% a year on stock and commodity perps, and about 11% on crypto perps. FX perps have
+            none.
+          </p>
+          <p>
+            Each token shows its funding openly, as its average a week over the last 7 days. Over months it can be as
+            large as the move you bet on, so these tokens suit views held for days or weeks.
           </p>
         </Section>
 

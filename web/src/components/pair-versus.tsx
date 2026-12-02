@@ -6,7 +6,7 @@ import { Sparkline } from "@/components/sparkline"
 import { fundingPerWeek } from "@/lib/basket"
 import { formatPercent } from "@/lib/format"
 import type { Histories } from "@/lib/history"
-import { basketSummary, TONE_BG, TONE_TEXT } from "@/lib/labels"
+import { basketSummary, fundingOdds, TONE_BG, TONE_TEXT, type Odds } from "@/lib/labels"
 import type { WorldviewOnchain } from "@/lib/onchain"
 import { change, lastDays, type TokenHistory } from "@/lib/performance"
 import type { FundingMap } from "@/lib/phoenix"
@@ -94,12 +94,10 @@ function TokenSide({
       className={cn("group flex flex-col gap-6 p-5 transition-colors hover:bg-white/2.5 sm:p-6", className)}
     >
       <div>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <h3 className={cn("font-display text-4xl font-semibold tracking-tight uppercase sm:text-5xl", TONE_TEXT[worldview.tone])}>
-            {worldview.name}
-          </h3>
-          <FundingBadge value={fundingPerWeek(worldview.legs, funding)} />
-        </div>
+        <OddsBadge funding={fundingPerWeek(worldview.legs, funding)} />
+        <h3 className={cn("mt-3 font-display text-4xl font-semibold tracking-tight uppercase sm:text-5xl", TONE_TEXT[worldview.tone])}>
+          {worldview.name}
+        </h3>
         <p className="mt-2 text-lg font-medium text-pretty">{worldview.thesis}</p>
         <p className="mt-1 text-base text-muted-foreground sm:text-sm">{basketSummary(worldview.legs).join(" · ")}</p>
       </div>
@@ -141,18 +139,24 @@ function Stat({ label, children }: { label: string; children: React.ReactNode })
   )
 }
 
-/** What the token earns or pays in funding a week, at the 7-day average. */
-function FundingBadge({ value }: { value: number | undefined }) {
-  if (value === undefined) return null
-  const earns = value >= 0
+const ODDS_BADGE: Record<Odds["tone"], string> = {
+  down: "bg-down/10 text-down ring-down/20",
+  up: "bg-up/10 text-up ring-up/20",
+  neutral: "bg-muted text-muted-foreground ring-border",
+}
+
+/** Funding as odds: the favorite pays it, the underdog earns it. At the 7-day average. */
+function OddsBadge({ funding }: { funding: number | undefined }) {
+  if (funding === undefined) return null
+  const odds = fundingOdds(funding)
   return (
     <span
       className={cn(
-        "shrink-0 rounded-full px-2.5 py-1 font-mono text-sm tabular-nums ring-1 ring-inset sm:text-xs",
-        earns ? "bg-up/10 text-up ring-up/20" : "bg-down/10 text-down ring-down/20",
+        "inline-block rounded-full px-2.5 py-1 font-mono text-sm tabular-nums ring-1 ring-inset sm:text-xs",
+        ODDS_BADGE[odds.tone],
       )}
     >
-      {earns ? "Earns" : "Pays"} {formatPercent(Math.abs(value))} / week
+      {odds.role} · {odds.funding}
     </span>
   )
 }

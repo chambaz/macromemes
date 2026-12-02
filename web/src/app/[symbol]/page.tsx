@@ -12,7 +12,7 @@ import { TradePanel } from "@/components/trade-panel"
 import { fundingPerWeek } from "@/lib/basket"
 import { loadFunding } from "@/lib/funding"
 import { loadHistories, type Histories } from "@/lib/history"
-import { TONE_TEXT } from "@/lib/labels"
+import { fundingOdds, TONE_TEXT } from "@/lib/labels"
 import { loadOnchain, type WorldviewOnchain } from "@/lib/onchain"
 import { change, type TokenHistory } from "@/lib/performance"
 import { cn } from "@/lib/utils"
@@ -79,8 +79,8 @@ export default async function WorldviewPage({ params }: PageProps<"/[symbol]">) 
         <Stat label="30 days">
           <Signed value={daily && change(daily.points, 30)} />
         </Stat>
-        <Stat label="Funding / week">
-          <Signed value={fundingPerWeek(worldview.legs, funding)} />
+        <Stat label="Odds">
+          <OddsStat funding={fundingPerWeek(worldview.legs, funding)} />
         </Stat>
         <Stat label="TVL">
           <Amount value={live?.tvl} />
@@ -113,7 +113,8 @@ export default async function WorldviewPage({ params }: PageProps<"/[symbol]">) 
             <h2 id="basket" className="text-lg font-semibold">Basket</h2>
             <p className="mt-1 max-w-prose text-base text-pretty text-muted-foreground sm:text-sm">
               Fixed weights, held on Phoenix at {LEVERAGE}x by the program. Funding is what each leg earns or costs the
-              token a week, at the 7-day average.{" "}
+              token a week, at the 7-day average. It sets the odds: the side that pays is the favorite, backing what the
+              crowd already holds; its rival is the underdog, paid to disagree.{" "}
               <Link href="/how-it-works" className="text-foreground underline underline-offset-4 hover:no-underline">
                 How it works
               </Link>
@@ -153,6 +154,18 @@ function LateLegs({ worldview, history }: { worldview: Worldview; history?: Toke
       </span>
     )
   })
+}
+
+/** Favorite or underdog, from the funding the token pays or earns. */
+function OddsStat({ funding }: { funding: number | undefined }) {
+  if (funding === undefined) return <span className="text-muted-foreground">–</span>
+  const odds = fundingOdds(funding)
+  return (
+    <>
+      <span className={cn(odds.tone === "down" && "text-down", odds.tone === "up" && "text-up")}>{odds.role}</span>
+      <span className="mt-0.5 block font-mono text-sm text-muted-foreground tabular-nums">{odds.funding}</span>
+    </>
+  )
 }
 
 /** When the keeper last traded the basket back to its weights. */

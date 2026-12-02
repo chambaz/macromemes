@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { basketSummary, formatWeight, legPosition } from "@/lib/labels"
+import { basketSummary, formatWeight, fundingOdds, legPosition } from "@/lib/labels"
 import { findWorldview } from "@/lib/worldviews"
 
 describe("labels", () => {
@@ -28,5 +28,12 @@ describe("labels", () => {
       "Short Anthropic 15%",
       "Long S&P 500 (SPY) 25%",
     ])
+  })
+
+  it("reads funding as odds", () => {
+    expect(fundingOdds(-0.0026)).toEqual({ role: "Favorite", funding: "pays 0.26% a week", tone: "down" })
+    expect(fundingOdds(0.0026)).toEqual({ role: "Underdog", funding: "earns 0.26% a week", tone: "up" })
+    expect(fundingOdds(0.00001).role).toBe("Even")
+    expect(fundingOdds(-0.00001).role).toBe("Even")
   })
 })

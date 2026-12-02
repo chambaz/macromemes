@@ -1,3 +1,4 @@
+import { formatPercent } from "@/lib/format"
 import { LEVERAGE, MARKETS, type Leg, type Tone } from "@/lib/worldviews"
 
 /** Text color of each side of a pair. */
@@ -47,4 +48,18 @@ export function basketSummary(legs: Leg[]): string[] {
     parts.push(`${[...directions][0] === 1 ? "Long" : "Short"} USD ${formatWeight(total)} (vs ${currencies})`)
   }
   return parts
+}
+
+/**
+ * Funding read as betting odds. The side that pays funding backs the view the crowd already holds:
+ * the favorite. Its rival earns about the same rate: the underdog, paid to disagree.
+ */
+export type Odds = { role: "Favorite" | "Underdog" | "Even"; funding: string; tone: "down" | "up" | "neutral" }
+
+/** The odds for a token that earns `perWeek` of its value a week in funding (negative: it pays). */
+export function fundingOdds(perWeek: number): Odds {
+  const rate = formatPercent(Math.abs(perWeek))
+  if (rate === formatPercent(0)) return { role: "Even", funding: "no funding", tone: "neutral" }
+  if (perWeek < 0) return { role: "Favorite", funding: `pays ${rate} a week`, tone: "down" }
+  return { role: "Underdog", funding: `earns ${rate} a week`, tone: "up" }
 }
