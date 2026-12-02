@@ -1,17 +1,28 @@
 import { describe, expect, it } from "vitest"
-import { dayMove, fundingPerWeek, LAUNCH, quoteMint, quoteRedeem } from "@/lib/basket"
+import { dayMove, fundingPerWeek, LAUNCH, marketActivity, quoteMint, quoteRedeem } from "@/lib/basket"
 import type { MarketStatsMap } from "@/lib/phoenix"
 import type { Leg } from "@/lib/worldviews"
 
 const stats: MarketStatsMap = {
-  GOLD: { markPrice: 4_000, prevDayMarkPrice: 3_960, takerFee: 0.0005, active: true },
-  EURUSD: { markPrice: 1.1, prevDayMarkPrice: 1.1, takerFee: 0.0005, active: true },
+  GOLD: { markPrice: 4_000, prevDayMarkPrice: 3_960, openInterestUsd: 70_000, dayVolumeUsd: 80_000, takerFee: 0.0005, active: true },
+  EURUSD: { markPrice: 1.1, prevDayMarkPrice: 1.1, openInterestUsd: 6_900_000, dayVolumeUsd: 1_250_000, takerFee: 0.0005, active: true },
 }
 const long: Leg[] = [
   { market: "GOLD", weight: 0.8 },
   { market: "EURUSD", weight: 0.2 },
 ]
 const short = long.map((leg) => ({ ...leg, weight: -leg.weight }))
+
+describe("marketActivity", () => {
+  it("sums the legs' markets, the same for both sides", () => {
+    expect(marketActivity(long, stats)).toEqual({ openInterest: 6_970_000, dayVolume: 1_330_000 })
+    expect(marketActivity(short, stats)).toEqual(marketActivity(long, stats))
+  })
+
+  it("is unknown while a leg has no data", () => {
+    expect(marketActivity(long, { GOLD: stats.GOLD })).toBeUndefined()
+  })
+})
 
 describe("dayMove", () => {
   it("is the weighted leg move at 2x", () => {

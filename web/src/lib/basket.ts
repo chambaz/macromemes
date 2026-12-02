@@ -17,6 +17,16 @@ export function dayMove(legs: Leg[], stats: MarketStatsMap | undefined): number 
   return LEVERAGE * legs.reduce((sum, leg, i) => sum + leg.weight * (legStats[i].markPrice / legStats[i].prevDayMarkPrice - 1), 0)
 }
 
+/** Open interest and 24h volume summed over the Phoenix markets the basket trades, in USD. */
+export function marketActivity(legs: Leg[], stats: MarketStatsMap | undefined) {
+  const legStats = statsFor(legs, stats)
+  if (!legStats) return undefined
+  return {
+    openInterest: legStats.reduce((sum, stat) => sum + stat.openInterestUsd, 0),
+    dayVolume: legStats.reduce((sum, stat) => sum + stat.dayVolumeUsd, 0),
+  }
+}
+
 /** Funding the token earns a week at the markets' 7-day average, as a fraction of its value. Negative means it pays. */
 export function fundingPerWeek(legs: Leg[], funding: FundingMap | undefined): number | undefined {
   let total = 0

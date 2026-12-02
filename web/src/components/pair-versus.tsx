@@ -1,6 +1,5 @@
 import Link from "next/link"
-import { Amount } from "@/components/amount"
-import { DayMove } from "@/components/live-stats"
+import { DayMove, MarketActivity } from "@/components/live-stats"
 import { Signed } from "@/components/signed"
 import { Sparkline } from "@/components/sparkline"
 import { fundingPerWeek } from "@/lib/basket"
@@ -22,7 +21,6 @@ export function PairVersus({ pair, histories, funding, onchain }: { pair: Pair }
     daily: histories.daily?.[worldview.symbol],
     hourly: histories.hourly?.[worldview.symbol],
     funding,
-    onchain: onchain[worldview.symbol],
   })
   return (
     <section aria-labelledby={`pair-${first.symbol}`} className="rounded-2xl bg-card inset-ring inset-ring-white/5">
@@ -77,14 +75,12 @@ function TokenSide({
   daily,
   hourly,
   funding,
-  onchain,
   className,
 }: {
   worldview: Worldview
   daily?: TokenHistory
   hourly?: TokenHistory
   funding?: FundingMap
-  onchain?: WorldviewOnchain
   className?: string
 }) {
   const recent = daily && lastDays(daily.points, 30)
@@ -112,11 +108,11 @@ function TokenSide({
           <Stat label="30 days">
             <Signed value={daily && change(daily.points, 30)} />
           </Stat>
-          <Stat label="TVL">
-            <Amount value={onchain?.tvl} />
+          <Stat label="Perp OI" title="Open interest across the Phoenix perps the basket trades">
+            <MarketActivity legs={worldview.legs} metric="openInterest" />
           </Stat>
-          <Stat label="Vol 24h">
-            <Amount value={onchain?.volume24h} />
+          <Stat label="Perp vol" title="24h volume across the Phoenix perps the basket trades">
+            <MarketActivity legs={worldview.legs} metric="dayVolume" />
           </Stat>
         </dl>
         {recent && recent.length > 1 && (
@@ -130,9 +126,9 @@ function TokenSide({
   )
 }
 
-function Stat({ label, children }: { label: string; children: React.ReactNode }) {
+function Stat({ label, title, children }: { label: string; title?: string; children: React.ReactNode }) {
   return (
-    <div>
+    <div title={title}>
       <dt className="whitespace-nowrap text-muted-foreground">{label}</dt>
       <dd className="mt-1 text-base">{children}</dd>
     </div>

@@ -9,10 +9,8 @@ import {
   pipe,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
-  type Address,
 } from "@solana/kit"
 import { cacheLife } from "next/cache"
-import { fetchPhoenix } from "@/lib/phoenix"
 import { navCodec, worldviewCodec } from "@/lib/program/codecs"
 import { ATOMS_PER_USDC } from "@/lib/program/constants"
 import { fetchExchange, type Exchange } from "@/lib/program/exchange"
@@ -22,37 +20,15 @@ import { WORLDVIEWS } from "@/lib/worldviews"
 
 /** A funded account Phoenix's SDK uses as the fee payer for read-only simulations. */
 const SIMULATION_FEE_PAYER = address("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM")
-const DAY_SECONDS = 86_400
 
 /** What a worldview holds on chain. Amounts are in USDC. */
 export type WorldviewOnchain = {
   tvl: number
   /** USDC a share is worth; 1 before the first mint. */
   navPerShare: number
-  /** Phoenix volume of the worldview's own trades (mints, redeems, rebalances) over 24 hours. */
-  volume24h: number | undefined
   /** Unix seconds of the keeper's last rebalance, if any. */
   lastRebalancedAt: number | undefined
   paused: boolean
-}
-
-type Fill = { timestamp: number | string; virtualQuoteLotsDelta: string }
-
-/** Phoenix sends fill times as ISO strings, or as unix seconds or milliseconds. */
-function fillSeconds(timestamp: Fill["timestamp"]): number {
-  if (typeof timestamp === "string") return Date.parse(timestamp) / 1000
-  return timestamp > 1e12 ? timestamp / 1000 : timestamp
-}
-
-/** Sums the absolute quote amount of a trader authority's fills over the last 24 hours (up to its last 100 fills). */
-async function volume24h(authority: Address): Promise<number> {
-  const { data } = await fetchPhoenix<{ data: Fill[] }>(`/v1/trader/${authority}/trades-history?limit=100`)
-  const since = Date.now() / 1000 - DAY_SECONDS
-  // One quote lot is one USDC atom.
-  const atoms = data
-    .filter((fill) => fillSeconds(fill.timestamp) >= since)
-    .reduce((sum, fill) => sum + Math.abs(Number(fill.virtualQuoteLotsDelta)), 0)
-  return atoms / ATOMS_PER_USDC
 }
 
 /** Simulates `view_nav` and returns its equity and share supply, in USDC and shares. */
@@ -80,7 +56,7 @@ async function viewNav(rpc: ReturnType<typeof createSolanaRpc>, exchange: Exchan
 }
 
 /**
- * Every initialized worldview's TVL, share price, 24h volume and last rebalance, refreshed every
+ * Every initialized worldview's TVL, share price and last rebalance, refreshed every
  * two minutes. Worldviews that are not initialized are left out.
  */
 async function getOnchain(): Promise<Record<string, WorldviewOnchain>> {
@@ -103,7 +79,6 @@ async function getOnchain(): Promise<Record<string, WorldviewOnchain>> {
     result[accounts.symbol] = {
       tvl: nav.equity,
       navPerShare: nav.supply > 0 ? nav.equity / nav.supply : 1,
-      volume24h: await volume24h(accounts.worldview).catch(() => undefined),
       lastRebalancedAt: state.lastRebalancedAt > 0n ? Number(state.lastRebalancedAt) : undefined,
       paused: state.paused,
     }

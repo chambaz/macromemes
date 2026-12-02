@@ -2,9 +2,8 @@ import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react"
 import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
-import { Amount } from "@/components/amount"
 import { BasketTable } from "@/components/basket-table"
-import { DayMove } from "@/components/live-stats"
+import { DayMove, MarketActivity } from "@/components/live-stats"
 import { PerformanceChart } from "@/components/performance-chart"
 import { Signed } from "@/components/signed"
 import { TimeAgo } from "@/components/time-ago"
@@ -82,11 +81,11 @@ export default async function WorldviewPage({ params }: PageProps<"/[symbol]">) 
         <Stat label="Odds">
           <OddsStat funding={fundingPerWeek(worldview.legs, funding)} />
         </Stat>
-        <Stat label="TVL">
-          <Amount value={live?.tvl} />
+        <Stat label="Perps open interest">
+          <MarketActivity legs={worldview.legs} metric="openInterest" />
         </Stat>
-        <Stat label="Volume 24h">
-          <Amount value={live?.volume24h} />
+        <Stat label="Perps volume 24h">
+          <MarketActivity legs={worldview.legs} metric="dayVolume" />
         </Stat>
       </dl>
 

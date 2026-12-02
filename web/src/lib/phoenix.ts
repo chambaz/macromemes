@@ -6,6 +6,10 @@ const API = "https://perp-api.phoenix.trade"
 export type MarketStats = {
   markPrice: number
   prevDayMarkPrice: number
+  /** Open interest (one side) at the mark, in USD. */
+  openInterestUsd: number
+  /** Traded over the last 24 hours, in USD. */
+  dayVolumeUsd: number
   /** Fraction of notional charged to takers. */
   takerFee: number
   active: boolean
@@ -16,7 +20,9 @@ export type MarketStatsMap = Partial<Record<MarketSymbol, MarketStats>>
 /** Funding longs paid a week on each market, averaged over the last 7 days. Negative means shorts paid. */
 export type FundingMap = Partial<Record<MarketSymbol, number>>
 
-type StatsResponse = { markets: { symbol: string; mark_price: number; prev_day_mark_price: number }[] }
+type StatsResponse = {
+  markets: { symbol: string; mark_price: number; prev_day_mark_price: number; open_interest: number; day_volume_usd: number }[]
+}
 type MarketInfo = { symbol: string; marketStatus: string; takerFee: number }
 type Candle = { time: number; markClose: number; volume: number }
 type FundingOverview = {
@@ -30,7 +36,7 @@ const MAX_ATTEMPTS = 4
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** GET from the Phoenix API. Phoenix limits bursts of requests; on 429 this waits as told and retries. */
-export async function fetchPhoenix<T>(path: string): Promise<T> {
+async function fetchPhoenix<T>(path: string): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     const response = await fetch(`${API}${path}`)
     if (response.status === 429 && attempt < MAX_ATTEMPTS) {
@@ -43,7 +49,7 @@ export async function fetchPhoenix<T>(path: string): Promise<T> {
   }
 }
 
-/** Marks, 24h change, fees and status for the markets the baskets trade. */
+/** Marks, 24h change, open interest, volume, fees and status for the markets the baskets trade. */
 export async function fetchMarketStats(markets: readonly MarketSymbol[]): Promise<MarketStatsMap> {
   const [stats, info] = await Promise.all([
     fetchPhoenix<StatsResponse>("/v1/markets/stats/latest"),
@@ -57,6 +63,8 @@ export async function fetchMarketStats(markets: readonly MarketSymbol[]): Promis
     result[symbol] = {
       markPrice: stat.mark_price,
       prevDayMarkPrice: stat.prev_day_mark_price,
+      openInterestUsd: stat.open_interest * stat.mark_price,
+      dayVolumeUsd: stat.day_volume_usd,
       takerFee: market.takerFee,
       active: market.marketStatus === "active",
     }
