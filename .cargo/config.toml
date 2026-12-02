@@ -1,0 +1,5 @@
+# Integration tests run against the real mainnet Phoenix, Ember and Hawkeye binaries,
+# and fail (instead of silently skipping) when those binaries are missing.
+[env]
+PHOENIX_MAINNET_BPF_PROGRAMS        = "1"
+RISE_SDK_LOCALNET_REQUIRE_PROGRAMS  = "1"
