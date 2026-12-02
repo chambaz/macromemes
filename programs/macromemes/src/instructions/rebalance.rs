@@ -20,7 +20,7 @@ use pinocchio::{ProgramResult, seeds};
 use crate::cpi::{Authority, Order, market_order, transfer_collateral};
 use crate::error::MacroMemesError;
 use crate::instructions::mint::positions;
-use crate::math::{limit_price_ticks, target_base_lots};
+use crate::math::{isolated_target, limit_price_ticks, target_base_lots};
 use crate::phoenix::MARKET_ACTIVE;
 use crate::state::{BPS, ISOLATED_SUBACCOUNT, WORLDVIEW_SEED, Worldview};
 use crate::venue::Venue;
@@ -137,9 +137,4 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         }
     }
     Ok(())
-}
-
-/// The isolated account holds its leg's share of equity, so it runs at the worldview's leverage.
-fn isolated_target(equity: u64, weight_bps: i16) -> u64 {
-    (u128::from(equity) * u128::from(weight_bps.unsigned_abs()) / BPS as u128) as u64
 }

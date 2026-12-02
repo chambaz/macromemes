@@ -575,3 +575,51 @@ pub fn update_config_ix(
         ],
     )
 }
+
+/// One trader account's Hawkeye margin view, read from the test side.
+pub fn account_margin(
+    context: &mut SdkLocalnetContext,
+    trader: Pubkey,
+) -> phoenix_rise::ix::hawkeye::ViewMarginReturn {
+    use phoenix_rise::ix::hawkeye::{
+        HawkeyeTraderViewAccounts, create_hawkeye_view_margin_ix, decode_hawkeye_return,
+    };
+    let accounts = HawkeyeTraderViewAccounts {
+        phoenix_program_id: *PHOENIX_PROGRAM_ID,
+        global_config: *PHOENIX_GLOBAL_CONFIGURATION,
+        global_trader_index: parse_pubkeys(&context.fixture.addresses.global_trader_index),
+        active_trader_buffer: parse_pubkeys(&context.fixture.addresses.active_trader_buffer),
+        perp_asset_map: parse_pubkey(&context.fixture.addresses.perp_asset_map).unwrap(),
+        trader,
+    };
+    context.svm.expire_blockhash();
+    let meta = context.send_instructions_with_metadata(
+        vec![create_hawkeye_view_margin_ix(accounts).into()],
+        "payer",
+        "view-margin",
+    );
+    decode_hawkeye_return(&meta.return_data.data, "view_margin").unwrap()
+}
+
+/// Moves `amount` share tokens from one holder to another.
+pub fn transfer_shares(
+    context: &mut SdkLocalnetContext,
+    symbol: &str,
+    from: &Minter,
+    to: &Minter,
+    amount: u64,
+) {
+    let mut data = vec![3u8]; // SPL Token Transfer
+    data.extend_from_slice(&amount.to_le_bytes());
+    let ix = Instruction {
+        program_id: SPL_TOKEN_PROGRAM_ID,
+        accounts: vec![
+            AccountMeta::new(ata(&from.pubkey, &mint_key(symbol)), false),
+            AccountMeta::new(ata(&to.pubkey, &mint_key(symbol)), false),
+            AccountMeta::new_readonly(from.pubkey, true),
+        ],
+        data,
+    };
+    context.svm.expire_blockhash();
+    context.send_instructions(vec![ix], &from.name, "transfer-shares");
+}

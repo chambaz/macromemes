@@ -217,8 +217,10 @@ fn rebalance_then_exit_after_the_isolated_leg_gains() {
     everyone_exits(&mut world);
 }
 
+/// With Phoenix's mainnet withdrawal fee set (0.50 USDC), exits still work and the holders who
+/// stay are not charged. (The current Phoenix binary does not deduct it.)
 #[test]
-fn withdrawal_fee_is_paid_by_the_redeemer() {
+fn exits_work_with_the_mainnet_withdrawal_fee_set() {
     let mut world = world(Shape::ShortIsolated);
     set_withdrawal_fee(&mut world.context, 500_000);
     everyone_exits(&mut world);
@@ -248,13 +250,52 @@ fn redeem_stays_open_while_minting_is_paused() {
 }
 
 #[test]
-fn a_redeem_too_small_to_close_a_lot_is_rejected() {
+fn a_holder_worth_less_than_one_lot_can_exit() {
     let mut world = world(Shape::ShortIsolated);
-    // One share is $0.000001: far less than one lot of either leg.
-    let ix = redeem_ix(&world.context, SYMBOL, MARKETS, true, &world.alice, 1, 0);
-    let name = world.alice.name.clone();
-    assert_eq!(
-        expect_custom_error(&mut world.context, with_compute_budget(ix), &name),
-        MacroMemesError::RedeemTooSmall as u32
+    // Carol holds 0.5% of supply: about $1, less than one lot of either leg.
+    let carol = minter(&mut world.context, "stopLossTaker", SYMBOL, 1_000 * USDC);
+    let dust = world.nav().supply / 200;
+    transfer_shares(&mut world.context, SYMBOL, &world.bob, &carol, dust);
+    let before = world.nav();
+
+    world.context.svm.expire_blockhash();
+    let ix = redeem_ix(&world.context, SYMBOL, MARKETS, true, &carol, dust, 1);
+    world
+        .context
+        .send_instructions(with_compute_budget(ix), &carol.name, "dust redeem");
+
+    // She closes a whole lot and pays for it, so the holders who stay lose nothing.
+    let after = world.nav();
+    assert!(
+        per_share(&after) >= per_share(&before) * 0.999_99,
+        "{} -> {}",
+        per_share(&before),
+        per_share(&after)
     );
+}
+
+#[test]
+fn a_large_redeem_leaves_both_accounts_at_target_leverage() {
+    let mut world = world(Shape::ShortIsolated);
+    let half = world.alice_shares;
+    world.redeem(true, half).expect("half the supply redeems");
+
+    for subaccount in [CROSS_SUBACCOUNT, ISOLATED_SUBACCOUNT] {
+        let trader = trader_key(SYMBOL, subaccount);
+        let margin = account_margin(&mut world.context, trader);
+        let equity = margin.collateral_quote_lots
+            + margin.unrealized_pnl_quote_lots
+            + margin.unsettled_funding_quote_lots;
+        // Initial margin is notional / max leverage (20x here), so this is the account's leverage.
+        let leverage = margin.initial_margin_quote_lots as f64 * 20.0 / equity as f64;
+        assert!(
+            (leverage - 2.0).abs() < 0.25,
+            "subaccount {subaccount}: leverage {leverage}"
+        );
+    }
+
+    // A 3% move against the cross leg now is routine, not a liquidation.
+    move_price(&mut world.context, "ETH", 3_605.0);
+    let cross = account_margin(&mut world.context, trader_key(SYMBOL, CROSS_SUBACCOUNT));
+    assert_eq!(cross.is_liquidatable, 0);
 }

@@ -19,6 +19,7 @@
 //! Then the shared venue accounts (see `venue.rs`).
 
 use borsh::{BorshDeserialize, BorshSerialize};
+use phoenix_rise::accounts::withdraw_queue::WithdrawQueueHeader;
 use phoenix_rise::ix::types::Side;
 use pinocchio::account_info::AccountInfo;
 use pinocchio::instruction::Signer;
@@ -33,9 +34,9 @@ use crate::cpi::{
 };
 use crate::error::MacroMemesError;
 use crate::instructions::mint::positions;
-use crate::math::{limit_price_ticks, mark_move_pnl, redeem_payout};
+use crate::math::{isolated_target, limit_price_ticks, mark_move_pnl, redeem_close_lots, redeem_payout};
 use crate::phoenix::MARKET_ACTIVE;
-use crate::state::{WORLDVIEW_SEED, Worldview};
+use crate::state::{ISOLATED_SUBACCOUNT, WORLDVIEW_SEED, Worldview};
 use crate::venue::Venue;
 
 #[derive(BorshSerialize, BorshDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,15 +112,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
             // does not matter, so a delisted leg cannot block exits.
             continue;
         }
-        let lots = if params.shares == supply {
-            base
-        } else {
-            (u128::from(base) * u128::from(params.shares) / u128::from(supply)) as u64
-        };
-        if lots == 0 {
-            // Otherwise the redeemer takes equity without paying to close any position.
-            return Err(MacroMemesError::RedeemTooSmall.into());
-        }
+        let lots = redeem_close_lots(base, params.shares, supply);
         if accounts.market.status != MARKET_ACTIVE {
             return Err(MacroMemesError::MarketNotActive.into());
         }
@@ -165,19 +158,29 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         return Err(MacroMemesError::InvalidAmount.into());
     }
 
-    // The payout comes out of the cross account. Its share of the isolated equity may sit in the
-    // isolated account (and Phoenix counts no unrealized profit as withdrawable), so move any
-    // shortfall across first.
-    if let Some(isolated) = venue.traders.isolated {
-        let available = venue.hawkeye.margin(venue.traders.cross)?.withdrawable;
-        if payout > available {
-            let movable = venue.hawkeye.margin(isolated)?.withdrawable;
-            let amount = (payout - available).min(movable);
+    // The payout comes out of the cross account. Before withdrawing, move collateral from the
+    // isolated account so that after the payout each account still holds its share of the
+    // remaining equity (so neither is left near liquidation), and the cross account can pay.
+    // Phoenix counts no unrealized profit as movable, so the move is capped at what it allows.
+    let isolated_leg = worldview
+        .legs
+        .iter()
+        .find(|leg| leg.subaccount == ISOLATED_SUBACCOUNT);
+    let isolated_after = match (venue.traders.isolated, isolated_leg) {
+        (Some(isolated), Some(leg)) => {
+            let remaining = (i128::from(equity_after) - i128::from(payout)).max(0) as u64;
+            let target = isolated_target(remaining, leg.weight_bps);
+            let margin = venue.hawkeye.margin(isolated)?;
+            let excess = (margin.equity.max(0) as u64).saturating_sub(target);
+            let shortfall = payout.saturating_sub(venue.hawkeye.margin(venue.traders.cross)?.withdrawable);
+            let amount = excess.max(shortfall).min(margin.withdrawable);
             if amount > 0 {
                 transfer_collateral(&venue.phoenix, &authority, isolated, venue.traders.cross, amount)?;
             }
+            Some((isolated, target))
         }
-    }
+        _ => None,
+    };
 
     // Withdraw. A queued withdrawal delivers nothing now: fail rather than burn shares for it.
     let collateral_before = TokenAccount::from_account_info(vault_collateral)?.amount();
@@ -191,7 +194,8 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         payout,
     )?;
     let received = TokenAccount::from_account_info(vault_collateral)?.amount() - collateral_before;
-    if received == 0 {
+    // Anything short of the payout beyond Phoenix's withdrawal fee means it queued the request.
+    if received == 0 || received.saturating_add(withdrawal_fee(withdraw_queue)?) < payout {
         return Err(MacroMemesError::WithdrawalQueued.into());
     }
     // The redeemer pays Phoenix's withdrawal fee, whichever way Phoenix takes it: from the
@@ -212,6 +216,17 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     let to_user = received
         .checked_sub(excess)
         .ok_or(MacroMemesError::SlippageExceeded)?;
+    // If the isolated leg lost, it now holds less than its share: top it up from the cross account.
+    if let Some((isolated, target)) = isolated_after {
+        let current = venue.hawkeye.equity(isolated)?.max(0) as u64;
+        if target > current {
+            let movable = venue.hawkeye.margin(venue.traders.cross)?.withdrawable;
+            let amount = (target - current).min(movable);
+            if amount > 0 {
+                transfer_collateral(&venue.phoenix, &authority, venue.traders.cross, isolated, amount)?;
+            }
+        }
+    }
     if to_user == 0 || to_user < params.min_usdc_out {
         return Err(MacroMemesError::SlippageExceeded.into());
     }
@@ -231,4 +246,15 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         amount: params.shares,
     }
     .invoke()
+}
+
+/// Phoenix's fee for an immediate USDC withdrawal, from its withdraw queue header.
+fn withdrawal_fee(withdraw_queue: &AccountInfo) -> Result<u64, ProgramError> {
+    if !withdraw_queue.is_owned_by(&crate::phoenix::PHOENIX_PROGRAM_ID) {
+        return Err(MacroMemesError::InvalidAccount.into());
+    }
+    let data = withdraw_queue.try_borrow_data()?;
+    let header = WithdrawQueueHeader::try_from_account_bytes(&data)
+        .map_err(|_| ProgramError::from(MacroMemesError::InvalidAccount))?;
+    Ok(header.withdrawal_fee().as_inner())
 }

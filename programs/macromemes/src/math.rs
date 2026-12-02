@@ -40,6 +40,18 @@ pub fn target_base_lots(
     Ok(if weight_bps < 0 { -lots } else { lots })
 }
 
+/// Equity the isolated account should hold: its leg's share, so it runs at the worldview's leverage.
+pub fn isolated_target(equity: u64, weight_bps: i16) -> u64 {
+    (u128::from(equity) * u128::from(weight_bps.unsigned_abs()) / BPS as u128) as u64
+}
+
+/// Lots a redeemer closes on a leg: their share of the position, rounded **up** so every holder
+/// can exit (a holder worth less than one lot closes one), and never more than the position.
+pub fn redeem_close_lots(base_lots: u64, shares: u64, supply: u64) -> u64 {
+    let lots = (u128::from(base_lots) * u128::from(shares)).div_ceil(u128::from(supply.max(1)));
+    (lots as u64).min(base_lots)
+}
+
 /// Side that opens (or adds to) a leg with this signed weight.
 pub fn open_side(weight_bps: i16) -> Side {
     if weight_bps > 0 { Side::Bid } else { Side::Ask }
@@ -138,6 +150,15 @@ mod tests {
             target_base_lots(100_000_000, 20_000, 8_000, 16_000, 1_000).unwrap(),
             10
         );
+    }
+
+    #[test]
+    fn redeem_closes_at_least_one_lot_and_never_more_than_the_position() {
+        assert_eq!(redeem_close_lots(100, 25, 100), 25);
+        assert_eq!(redeem_close_lots(100, 1, 1_000), 1);
+        assert_eq!(redeem_close_lots(3, 1, 1_000_000), 1);
+        assert_eq!(redeem_close_lots(100, 100, 100), 100);
+        assert_eq!(redeem_close_lots(0, 1, 100), 0);
     }
 
     #[test]
