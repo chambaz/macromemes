@@ -33,16 +33,20 @@ pub struct Ember<'a> {
     pub token_program: &'a AccountInfo,
 }
 
-/// The worldview PDA as signer, with its token accounts.
+/// The worldview PDA, which signs every Phoenix and Ember call.
 pub struct Authority<'a, 'b> {
     pub worldview: &'a AccountInfo,
-    pub vault_usdc: &'a AccountInfo,
-    pub vault_collateral: &'a AccountInfo,
     pub signer: &'b [Signer<'b, 'b>],
 }
 
+/// The worldview's token accounts.
+pub struct Vaults<'a> {
+    pub usdc: &'a AccountInfo,
+    pub collateral: &'a AccountInfo,
+}
+
 #[inline(never)]
-pub fn ember_deposit(ember: &Ember, authority: &Authority, amount: u64) -> ProgramResult {
+pub fn ember_deposit(ember: &Ember, authority: &Authority, vaults: &Vaults, amount: u64) -> ProgramResult {
     let mut scratch = ix::cpi::CpiScratch::<
         { ix::cpi::ember::EmberDeposit::ACCOUNT_COUNT },
         { ix::cpi::ember::EmberDeposit::DATA_LEN },
@@ -53,8 +57,8 @@ pub fn ember_deposit(ember: &Ember, authority: &Authority, amount: u64) -> Progr
         ember_state: ember.state,
         usdc_mint: ember.usdc_mint,
         canonical_mint: ember.collateral_mint,
-        trader_usdc_account: authority.vault_usdc,
-        trader_phoenix_account: authority.vault_collateral,
+        trader_usdc_account: vaults.usdc,
+        trader_phoenix_account: vaults.collateral,
         ember_vault: ember.vault,
         token_program: ember.token_program,
     }
@@ -66,7 +70,7 @@ pub fn ember_deposit(ember: &Ember, authority: &Authority, amount: u64) -> Progr
 }
 
 #[inline(never)]
-pub fn ember_withdraw(ember: &Ember, authority: &Authority, amount: u64) -> ProgramResult {
+pub fn ember_withdraw(ember: &Ember, authority: &Authority, vaults: &Vaults, amount: u64) -> ProgramResult {
     let mut scratch = ix::cpi::CpiScratch::<
         { ix::cpi::ember::EmberWithdraw::ACCOUNT_COUNT },
         { ix::cpi::ember::EmberWithdraw::MAX_DATA_LEN },
@@ -77,8 +81,8 @@ pub fn ember_withdraw(ember: &Ember, authority: &Authority, amount: u64) -> Prog
         ember_state: ember.state,
         usdc_mint: ember.usdc_mint,
         canonical_mint: ember.collateral_mint,
-        trader_usdc_account: authority.vault_usdc,
-        trader_phoenix_account: authority.vault_collateral,
+        trader_usdc_account: vaults.usdc,
+        trader_phoenix_account: vaults.collateral,
         ember_vault: ember.vault,
         token_program: ember.token_program,
     }
@@ -93,6 +97,7 @@ pub fn ember_withdraw(ember: &Ember, authority: &Authority, amount: u64) -> Prog
 pub fn phoenix_deposit(
     phoenix: &Phoenix,
     authority: &Authority,
+    vaults: &Vaults,
     token_program: &AccountInfo,
     trader: &AccountInfo,
     amount: u64,
@@ -106,7 +111,7 @@ pub fn phoenix_deposit(
         log_authority: phoenix.log_authority,
         global_config: phoenix.global_config,
         trader: authority.worldview,
-        trader_token_account: authority.vault_collateral,
+        trader_token_account: vaults.collateral,
         trader_account: trader,
         global_vault: phoenix.global_vault,
         token_program,
@@ -125,6 +130,7 @@ pub fn phoenix_deposit(
 pub fn phoenix_withdraw(
     phoenix: &Phoenix,
     authority: &Authority,
+    vaults: &Vaults,
     token_program: &AccountInfo,
     trader: &AccountInfo,
     withdraw_queue: &AccountInfo,
@@ -142,7 +148,7 @@ pub fn phoenix_withdraw(
         trader_account: trader,
         perp_asset_map: phoenix.perp_asset_map,
         global_vault: phoenix.global_vault,
-        trader_token_account: authority.vault_collateral,
+        trader_token_account: vaults.collateral,
         token_program,
         global_trader_index: phoenix.global_trader_index,
         active_trader_buffer: phoenix.active_trader_buffer,

@@ -436,3 +436,41 @@ pub fn pass_deposit_cooldown(context: &mut SdkLocalnetContext) {
     context.svm.warp_to_slot(slot + 151);
     prime_markets(context);
 }
+
+pub fn rebalance_ix(
+    context: &SdkLocalnetContext,
+    symbol: &str,
+    markets: [&str; 2],
+    isolated: bool,
+    keeper: Pubkey,
+) -> Instruction {
+    let (gti, atb) = index_counts(context);
+    let mut accounts = vec![
+        AccountMeta::new_readonly(keeper, true),
+        AccountMeta::new_readonly(worldview_key(symbol), false),
+    ];
+    accounts.extend(venue_metas(context, symbol, markets, isolated));
+    program_ix(
+        macromemes::tag::REBALANCE,
+        &macromemes::instructions::rebalance::RebalanceParams {
+            global_trader_index_count: gti,
+            active_trader_buffer_count: atb,
+        },
+        accounts,
+    )
+}
+
+pub fn update_config_ix(
+    symbol: &str,
+    admin: Pubkey,
+    params: macromemes::instructions::update_config::UpdateConfigParams,
+) -> Instruction {
+    program_ix(
+        macromemes::tag::UPDATE_CONFIG,
+        &params,
+        vec![
+            AccountMeta::new_readonly(admin, true),
+            AccountMeta::new(worldview_key(symbol), false),
+        ],
+    )
+}

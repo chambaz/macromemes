@@ -31,6 +31,8 @@ pub mod tag {
     pub const VIEW_NAV: u8 = 1;
     pub const MINT: u8 = 2;
     pub const REDEEM: u8 = 3;
+    pub const REBALANCE: u8 = 4;
+    pub const UPDATE_CONFIG: u8 = 5;
 }
 
 entrypoint!(process_instruction);
@@ -46,6 +48,8 @@ pub fn process_instruction(program_id: &Pubkey, accounts: &[AccountInfo], data: 
         tag::VIEW_NAV => instructions::view_nav::process(accounts, data),
         tag::MINT => instructions::mint::process(accounts, data),
         tag::REDEEM => instructions::redeem::process(accounts, data),
+        tag::REBALANCE => instructions::rebalance::process(accounts, data),
+        tag::UPDATE_CONFIG => instructions::update_config::process(accounts, data),
         _ => Err(MacroMemesError::UnknownInstruction.into()),
     }
 }

@@ -27,6 +27,19 @@ pub fn order_base_lots(
     u64::try_from(notional / lot_value).map_err(|_| MacroMemesError::MathOverflow)
 }
 
+/// Signed target position for a leg: `order_base_lots` on the full equity, with the weight's sign.
+pub fn target_base_lots(
+    equity: u64,
+    leverage_bps: u16,
+    weight_bps: i16,
+    mark_ticks: u64,
+    tick_size: u64,
+) -> Result<i64> {
+    let lots = order_base_lots(equity, leverage_bps, weight_bps, mark_ticks, tick_size)?;
+    let lots = i64::try_from(lots).map_err(|_| MacroMemesError::MathOverflow)?;
+    Ok(if weight_bps < 0 { -lots } else { lots })
+}
+
 /// Side that opens (or adds to) a leg with this signed weight.
 pub fn open_side(weight_bps: i16) -> Side {
     if weight_bps > 0 { Side::Bid } else { Side::Ask }
@@ -108,6 +121,18 @@ mod tests {
         assert_eq!(
             order_base_lots(1, 20_000, 8_000, 0, 1_000),
             Err(MacroMemesError::PriceUnavailable)
+        );
+    }
+
+    #[test]
+    fn target_has_the_weight_sign() {
+        assert_eq!(
+            target_base_lots(100_000_000, 20_000, -8_000, 16_000, 1_000).unwrap(),
+            -10
+        );
+        assert_eq!(
+            target_base_lots(100_000_000, 20_000, 8_000, 16_000, 1_000).unwrap(),
+            10
         );
     }
 

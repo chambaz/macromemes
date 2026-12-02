@@ -26,7 +26,7 @@ use pinocchio_token::instructions::{Burn, Transfer};
 use pinocchio_token::state::{Mint, TokenAccount};
 
 use crate::cpi::{
-    Authority, Order, ember_withdraw, market_order, phoenix_deposit, phoenix_withdraw,
+    Authority, Order, Vaults, ember_withdraw, market_order, phoenix_deposit, phoenix_withdraw,
     withdraw_to_target_leverage,
 };
 use crate::error::MacroMemesError;
@@ -98,9 +98,11 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     let signer = [Signer::from(&seeds)];
     let authority = Authority {
         worldview: worldview_account,
-        vault_usdc,
-        vault_collateral,
         signer: &signer,
+    };
+    let vaults = Vaults {
+        usdc: vault_usdc,
+        collateral: vault_collateral,
     };
 
     // Close the redeemer's share of each leg. Rounding down leaves any dust with the holders
@@ -172,6 +174,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     phoenix_withdraw(
         &venue.phoenix,
         &authority,
+        &vaults,
         venue.token_program,
         venue.traders.cross,
         withdraw_queue,
@@ -190,6 +193,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         phoenix_deposit(
             &venue.phoenix,
             &authority,
+            &vaults,
             venue.token_program,
             venue.traders.cross,
             fee,
@@ -199,7 +203,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         return Err(MacroMemesError::SlippageExceeded.into());
     }
 
-    ember_withdraw(&venue.ember, &authority, to_user)?;
+    ember_withdraw(&venue.ember, &authority, &vaults, to_user)?;
     Transfer {
         from: vault_usdc,
         to: user_usdc,

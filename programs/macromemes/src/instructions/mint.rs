@@ -23,7 +23,9 @@ use pinocchio::{ProgramResult, seeds};
 use pinocchio_token::instructions::{MintTo, Transfer};
 use pinocchio_token::state::Mint;
 
-use crate::cpi::{Authority, Order, ember_deposit, market_order, phoenix_deposit, transfer_to_isolated};
+use crate::cpi::{
+    Authority, Order, Vaults, ember_deposit, market_order, phoenix_deposit, transfer_to_isolated,
+};
 use crate::error::MacroMemesError;
 use crate::math::{limit_price_ticks, mark_move_pnl, open_side, order_base_lots, shares_to_mint};
 use crate::phoenix::{MARKET_ACTIVE, Position};
@@ -103,14 +105,17 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     let signer = [Signer::from(&seeds)];
     let authority = Authority {
         worldview: worldview_account,
-        vault_usdc,
-        vault_collateral,
         signer: &signer,
     };
-    ember_deposit(&venue.ember, &authority, params.usdc_in)?;
+    let vaults = Vaults {
+        usdc: vault_usdc,
+        collateral: vault_collateral,
+    };
+    ember_deposit(&venue.ember, &authority, &vaults, params.usdc_in)?;
     phoenix_deposit(
         &venue.phoenix,
         &authority,
+        &vaults,
         venue.token_program,
         venue.traders.cross,
         params.usdc_in,
