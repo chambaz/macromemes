@@ -13,14 +13,12 @@ export function SiteFooter() {
           </a>
         </p>
         <Button
-          variant="ghost"
-          size="icon"
-          className="relative"
+          variant="outline"
           nativeButton={false}
-          render={<a href={REPO_URL} target="_blank" rel="noreferrer" aria-label="View on GitHub" />}
+          render={<a href={REPO_URL} target="_blank" rel="noreferrer" />}
         >
-          <GitHubIcon className="size-5" />
-          <span aria-hidden="true" className="absolute top-1/2 left-1/2 size-[max(100%,3rem)] -translate-1/2 pointer-fine:hidden" />
+          <GitHubIcon data-icon="inline-start" />
+          View on GitHub
         </Button>
       </div>
     </footer>
