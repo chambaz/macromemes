@@ -1,0 +1,60 @@
+import { getAddressDecoder, none, some } from "@solana/kit"
+import { describe, expect, it } from "vitest"
+import { initializeParamsCodec, mintParamsCodec, redeemParamsCodec, updateConfigParamsCodec } from "./codecs"
+
+// The same vectors are asserted against the Rust structs in programs/macromemes/tests/golden.rs.
+const GOLDEN = {
+  initialize:
+    "040000004841574b0303030303030303030303030303030303030303030303030303030303030303204e640000f2052a01000000809698000000000002000000140001000101010101010101010101010101010101010101010101010101010101010101020202020202020202020202020202020202020202020202020202020202020290e801690001000101010101010101010101010101010101010101010101010101010101010101020202020202020202020202020202020202020202020202020202020202020236050001",
+  mint: "80f0fa020000000040aeeb02000000000101",
+  redeem: "070000000000000008000000000000000102",
+  updateConfig: "010100000109000000000000000000",
+}
+
+const hex = (bytes: ArrayLike<number>) => Buffer.from(Uint8Array.from(bytes)).toString("hex")
+/** The address of 32 copies of one byte. */
+const filled = (byte: number) => getAddressDecoder().decode(new Uint8Array(32).fill(byte))
+
+describe("program codecs match the Rust structs", () => {
+  it("encodes initialize", () => {
+    const leg = (assetId: number, weightBps: number, subaccount: number) => ({
+      assetId,
+      orderbook: filled(1),
+      spline: filled(2),
+      weightBps,
+      subaccount,
+    })
+    const bytes = initializeParamsCodec.encode({
+      symbol: new TextEncoder().encode("HAWK"),
+      keeper: filled(3),
+      leverageBps: 20_000,
+      maxSlippageBps: 100,
+      depositCap: 5_000_000_000n,
+      minMint: 10_000_000n,
+      legs: [leg(65_556, -6_000, 1), leg(65_641, 1_334, 0)],
+      globalTraderIndexCount: 1,
+    })
+    expect(hex(bytes)).toBe(GOLDEN.initialize)
+  })
+
+  it("encodes mint, redeem and update_config", () => {
+    expect(
+      hex(mintParamsCodec.encode({ usdcIn: 50_000_000n, minSharesOut: 49_000_000n, globalTraderIndexCount: 1, activeTraderBufferCount: 1 })),
+    ).toBe(GOLDEN.mint)
+    expect(hex(redeemParamsCodec.encode({ shares: 7n, minUsdcOut: 8n, globalTraderIndexCount: 1, activeTraderBufferCount: 2 }))).toBe(
+      GOLDEN.redeem,
+    )
+    expect(
+      hex(
+        updateConfigParamsCodec.encode({
+          paused: some(true),
+          admin: none(),
+          keeper: none(),
+          depositCap: some(9n),
+          minMint: none(),
+          maxSlippageBps: none(),
+        }),
+      ),
+    ).toBe(GOLDEN.updateConfig)
+  })
+})

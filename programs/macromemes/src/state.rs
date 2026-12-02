@@ -22,8 +22,9 @@ pub const MAX_SLIPPAGE_BPS: u16 = 500;
 /// Phoenix subaccount index of the cross-margin account.
 pub const CROSS_SUBACCOUNT: u8 = 0;
 /// Highest Phoenix subaccount index an isolated leg may use. Each isolated leg has its own
-/// subaccount (1..=MAX_LEGS), because a Phoenix isolated account holds exactly one position.
-pub const MAX_ISOLATED_SUBACCOUNT: u8 = MAX_LEGS as u8;
+/// subaccount (1..=4), because a Phoenix isolated account holds exactly one position. Four keeps a
+/// redeem's collateral moves well inside the 1.4M compute limit.
+pub const MAX_ISOLATED_SUBACCOUNT: u8 = 4;
 pub const SHARE_DECIMALS: u8 = 6;
 
 const DISCRIMINATOR: [u8; 8] = *b"WRLDVIEW";

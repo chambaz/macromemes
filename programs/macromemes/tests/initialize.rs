@@ -126,7 +126,7 @@ fn rejects_invalid_config() {
     cases.push((p, MacroMemesError::InvalidLegs));
 
     let mut p = params(SYMBOL, admin, good);
-    p.legs[0].subaccount = 7; // isolated subaccounts are 1..=6
+    p.legs[0].subaccount = 5; // isolated subaccounts are 1..=4
     cases.push((p, MacroMemesError::InvalidLegs));
 
     let mut p = params(SYMBOL, admin, good);

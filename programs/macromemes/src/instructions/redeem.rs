@@ -147,7 +147,8 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         return Err(MacroMemesError::InvalidAmount.into());
     }
     // Below the minimum mint, a redeem must take the holder's whole balance. Dust holders can
-    // always exit in full, but nobody can wear the basket's leverage down with micro-redeems.
+    // always exit in full, and wearing the basket's leverage down with micro-redeems costs more.
+    // (Spreading shares over many token accounts gets around it, at the same cost to the griefer.)
     if payout < worldview.min_mint && params.shares < TokenAccount::from_account_info(user_shares)?.amount() {
         return Err(MacroMemesError::RedeemTooSmall.into());
     }
