@@ -28,6 +28,8 @@ export function ConnectButton() {
     )
   }
 
+  if (wallets.length === 1) return <ConnectOne wallet={wallets[0]} />
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="outline" />}>
@@ -47,6 +49,28 @@ function WalletLogo({ wallet }: { wallet: UiWallet }) {
   // Wallet icons are data URIs from the wallet extension, so next/image adds nothing here.
   // eslint-disable-next-line @next/next/no-img-element
   return <img src={wallet.icon} alt="" className="size-5 rounded" />
+}
+
+/** With one wallet installed there is nothing to choose, so the button connects it directly. */
+function ConnectOne({ wallet }: { wallet: UiWallet }) {
+  const { select } = useWallet()
+  const [isConnecting, connect] = useConnect(wallet)
+
+  return (
+    <Button
+      variant="outline"
+      disabled={isConnecting}
+      onClick={() => {
+        connect()
+          .then(() => select(wallet))
+          .catch(() => {
+            // The user closed or refused the wallet's prompt; the button stays ready to try again.
+          })
+      }}
+    >
+      {isConnecting ? "Connecting…" : "Connect wallet"}
+    </Button>
+  )
 }
 
 function ConnectItem({ wallet }: { wallet: UiWallet }) {
