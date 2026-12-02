@@ -3,12 +3,15 @@ import { loadFunding } from "@/lib/funding"
 import { loadHistories } from "@/lib/history"
 import { PAIRS } from "@/lib/worldviews"
 
+// The page is prerendered from cached data and refreshed in the background, so blocking costs nothing.
+export const instant = false
+
 export default async function Home() {
   const [histories, funding] = await Promise.all([loadHistories(), loadFunding()])
   return (
     <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-20">
       <div className="max-w-3xl">
-        <p className="font-mono text-sm tracking-wide text-muted-foreground uppercase">Three macro bets. Six tokens.</p>
+        <p className="font-mono text-sm tracking-wide text-muted-foreground uppercase">Six macro bets. Twelve tokens.</p>
         <h1 className="mt-4 font-display text-5xl font-semibold tracking-tight text-balance uppercase sm:text-7xl">
           Pick a side.
         </h1>

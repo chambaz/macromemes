@@ -15,6 +15,10 @@ export type MarketSymbol =
   | "ANT"
   | "SPY"
   | "QQQ"
+  | "BABA"
+  | "BTC"
+  | "ETH"
+  | "SOL"
 
 export type Market = {
   name: string
@@ -37,6 +41,10 @@ export const MARKETS: Record<MarketSymbol, Market> = {
   ANT: { name: "Anthropic", reference: "ANT" },
   SPY: { name: "S&P 500 (SPY)", reference: "SPY" },
   QQQ: { name: "Nasdaq 100 (QQQ)", reference: "QQQ" },
+  BABA: { name: "Alibaba", reference: "BABA" },
+  BTC: { name: "Bitcoin", reference: "BTC-USD" },
+  ETH: { name: "Ether", reference: "ETH-USD" },
+  SOL: { name: "Solana", reference: "SOL-USD" },
 }
 
 /** A basket leg: a signed share of the basket. Positive is long, negative is short. */
@@ -144,6 +152,71 @@ export const PAIRS: Pair[] = [
       name: "Pop",
       thesis: "The AI trade unwinds.",
       tracks: "AI build-out stocks falling behind the rest of the market.",
+    },
+  ),
+  rivals(
+    "Store of value",
+    "What holds value when money doesn't?",
+    {
+      symbol: "DIGITALGOLD",
+      name: "Digital Gold",
+      thesis: "Bitcoin is the new gold.",
+      tracks: "Bitcoin beating gold and silver.",
+      legs: [
+        { market: "BTC", weight: 0.5 },
+        { market: "GOLD", weight: -0.35 },
+        { market: "SILVER", weight: -0.15 },
+      ],
+    },
+    {
+      symbol: "BOOMERROCK",
+      name: "Boomer Rock",
+      thesis: "Gold has been money for 5,000 years.",
+      tracks: "gold and silver beating Bitcoin.",
+    },
+  ),
+  rivals(
+    "World order",
+    "Does America stay on top?",
+    {
+      symbol: "USA",
+      name: "USA",
+      thesis: "America stays on top.",
+      tracks: "US stocks and the dollar beating China and the rest of the world.",
+      legs: [
+        { market: "SPY", weight: 0.4 },
+        { market: "EURUSD", weight: -0.1 },
+        { market: "GBPUSD", weight: -0.1 },
+        { market: "USDJPY", weight: 0.1 },
+        { market: "BABA", weight: -0.3 },
+      ],
+    },
+    {
+      symbol: "SELLAMERICA",
+      name: "Sell America",
+      thesis: "The world moves on from America.",
+      tracks: "China and the rest of the world beating US stocks and the dollar.",
+    },
+  ),
+  rivals(
+    "Crypto",
+    "Does Bitcoin keep winning?",
+    {
+      symbol: "ALTSEASON",
+      name: "Altseason",
+      thesis: "The rest of crypto catches up.",
+      tracks: "Solana and Ether beating Bitcoin.",
+      legs: [
+        { market: "SOL", weight: 0.35 },
+        { market: "ETH", weight: 0.15 },
+        { market: "BTC", weight: -0.5 },
+      ],
+    },
+    {
+      symbol: "BTCMAXI",
+      name: "BTC Maxi",
+      thesis: "There is only Bitcoin.",
+      tracks: "Bitcoin beating Solana and Ether.",
     },
   ),
 ]
