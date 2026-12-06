@@ -28,8 +28,13 @@ export function atomsToText(atoms: bigint): string {
   return fraction ? `${whole}.${fraction}` : `${whole}`
 }
 
-/** An exact amount with its unit, for promises such as a signed minimum: no rounding. */
-export const exactAmount = (atoms: bigint, unit: string) => `${atomsToText(atoms)} ${unit}`
+const cents = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+/**
+ * A signed minimum with its unit, rounded down to cents so it never shows more than is promised:
+ * 99999999n as "99.99".
+ */
+export const minimumAmount = (atoms: bigint, unit: string) => `${cents.format(Number(atoms / 10n ** BigInt(DECIMALS - 2)) / 100)} ${unit}`
 
 /** Atoms back to whole units, for comparisons and display. */
 export const atomsToNumber = (atoms: bigint) => Number(atoms) / 10 ** DECIMALS

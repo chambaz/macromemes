@@ -4,7 +4,7 @@ import { traderAddress, worldviewAddress } from "./addresses"
 import { mintParamsCodec, redeemParamsCodec, type Leg } from "./codecs"
 import type { Exchange } from "./exchange"
 import { lookupTableAddresses, mintInstruction, redeemInstruction, worldviewAccounts } from "./instructions"
-import { exactAmount, parseAmount } from "@/lib/amount"
+import { minimumAmount, parseAmount } from "@/lib/amount"
 
 // Placeholder accounts: distinct, valid addresses.
 const key = (n: number) => address(`${"1".repeat(31)}${"23456789ABCDEFGHJKLMNPQRSTUVWXYZ"[n]}`)
@@ -65,27 +65,27 @@ describe("mint instruction", () => {
 })
 
 describe("the signed minimum the app shows", () => {
-  // A floor just under a round number: a rounding formatter would show $100.00, more than is signed.
+  // A floor just under a round number: a rounding formatter would show 100.00, more than is signed.
   const minOut = 99_999_999n
   const shown = (unit: string) => {
-    const text = exactAmount(minOut, unit)
-    expect(text.endsWith(` ${unit}`)).toBe(true)
+    const text = minimumAmount(minOut, unit)
+    expect(text).toBe(`99.99 ${unit}`)
     return parseAmount(text.slice(0, -unit.length - 1))
   }
 
-  it("is exactly the floor in the mint instruction", async () => {
+  it("never shows more than the floor in the mint instruction", async () => {
     const accounts = await worldviewAccounts("STICKY", legs, exchange)
     const ix = mintInstruction(exchange, accounts, createNoopSigner(key(20)), key(21), key(22), 100_000_000n, minOut)
     const params = mintParamsCodec.decode(ix.data!.slice(1))
     expect(params.minSharesOut).toBe(minOut)
-    expect(shown("STICKY")).toEqual({ atoms: params.minSharesOut })
+    expect(shown("STICKY")).toEqual({ atoms: 99_990_000n })
   })
 
-  it("is exactly the floor in the redeem instruction", async () => {
+  it("never shows more than the floor in the redeem instruction", async () => {
     const accounts = await worldviewAccounts("STICKY", legs, exchange)
     const ix = redeemInstruction(exchange, accounts, createNoopSigner(key(20)), key(22), key(21), 100_000_000n, minOut)
     const params = redeemParamsCodec.decode(ix.data!.slice(1))
     expect(params.minUsdcOut).toBe(minOut)
-    expect(shown("USDC")).toEqual({ atoms: params.minUsdcOut })
+    expect(shown("USDC")).toEqual({ atoms: 99_990_000n })
   })
 })

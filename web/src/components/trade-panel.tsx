@@ -3,13 +3,14 @@
 import { useWalletAccountTransactionSendingSigner } from "@solana/react"
 import type { UiWalletAccount } from "@wallet-standard/react"
 import { useState } from "react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useWallet } from "@/components/wallet/wallet-provider"
 import { useHoldings, type Holdings } from "@/hooks/use-holdings"
 import { useMarketStats } from "@/hooks/use-market-stats"
-import { atomsToNumber, atomsToText, exactAmount, parseAmount } from "@/lib/amount"
+import { atomsToNumber, atomsToText, minimumAmount, parseAmount } from "@/lib/amount"
 import { LAUNCH, quoteMint, quoteRedeem, type Order } from "@/lib/basket"
 import { PROGRAM_LIVE } from "@/lib/config"
 import { formatAmount, formatUsd, shortAddress } from "@/lib/format"
@@ -46,10 +47,9 @@ export function TradePanel({
   const [mode, setMode] = useState<Mode>("mint")
   const [amount, setAmount] = useState("100")
   const [demoMessage, setDemoMessage] = useState<string>()
-  // A trade being signed or confirmed, and its receipt. Kept here, outside the order that resets on
-  // edits, and the form is locked while it is in flight, so it can never be hidden or doubled.
-  const [submission, setSubmission] = useState<Submission>()
-  const locked = submission?.inFlight === true
+  // A trade is being signed or confirmed. Kept here, outside the order that resets on edits, so the
+  // form stays locked until it settles and a trade can never be doubled. Its outcome is a toast.
+  const [locked, setLocked] = useState(false)
   const { account } = useWallet()
   const live = PROGRAM_LIVE && chain === "live"
   const unavailable = PROGRAM_LIVE && chain === "unknown"
@@ -159,7 +159,7 @@ export function TradePanel({
           atoms={atoms}
           problem={problem}
           locked={locked}
-          onSubmission={setSubmission}
+          onInFlight={setLocked}
           onDone={() => refreshHoldings()}
         />
       ) : (
@@ -176,17 +176,9 @@ export function TradePanel({
           </p>
         </>
       )}
-      {submission && (
-        <p aria-live="polite" className="mt-3 text-sm text-pretty">
-          {submission.receipt}
-        </p>
-      )}
     </div>
   )
 }
-
-/** A submitted trade's receipt; `inFlight` while the wallet signs or the cluster confirms. */
-type Submission = { inFlight: boolean; receipt: React.ReactNode }
 
 function Balance({
   mode,
@@ -222,9 +214,9 @@ const REVIEW_TTL_MS = 60_000
 type Reviewed = { trade: PreparedTrade; at: number }
 
 /**
- * Review, then confirm. Review simulates against mainnet and shows the exact amount and the exact
- * floor; Confirm signs a transaction with that same floor. The submission and its receipt live in
- * the parent, which locks the form while it is in flight.
+ * Review, then confirm. Review simulates against mainnet and shows the floor the transaction will
+ * sign; Confirm signs that same floor. The parent locks the form while a trade is in flight, and
+ * each outcome is a toast, so it outlives this component.
  */
 function LiveTrade({
   account,
@@ -233,7 +225,7 @@ function LiveTrade({
   atoms,
   problem,
   locked,
-  onSubmission,
+  onInFlight,
   onDone,
 }: {
   account: UiWalletAccount
@@ -243,7 +235,7 @@ function LiveTrade({
   problem: string | undefined
   /** Another trade is in flight (for example, sent before the wallet switched accounts). */
   locked: boolean
-  onSubmission: (submission: Submission | undefined) => void
+  onInFlight: (inFlight: boolean) => void
   onDone: () => void
 }) {
   const signer = useWalletAccountTransactionSendingSigner(account, "solana:mainnet")
@@ -256,7 +248,6 @@ function LiveTrade({
   async function review() {
     setPhase("reviewing")
     setMessage(undefined)
-    onSubmission(undefined)
     try {
       const rpc = browserRpc()
       const trade = mode === "mint" ? await prepareMint(rpc, worldview, signer, atoms) : await prepareRedeem(rpc, worldview, signer, atoms)
@@ -273,44 +264,38 @@ function LiveTrade({
     if (Date.now() - current.at > REVIEW_TTL_MS) return review()
     setPhase("signing")
     setMessage(undefined)
-    onSubmission({ inFlight: true, receipt: "Confirm in your wallet." })
+    onInFlight(true)
     let sent: string | undefined
     try {
       const outcome = await sendTrade(browserRpc(), current.trade, (signature) => {
         sent = signature
         setPhase("confirming")
-        onSubmission({ inFlight: true, receipt: <>Submitted. Waiting for confirmation. <TxLink signature={signature} /></> })
+        // One toast per transaction, keyed on its signature: it turns into the outcome below.
+        toast.loading("Submitted. Waiting for confirmation…", { id: signature, action: viewTransaction(signature) })
       })
-      onSubmission({
-        inFlight: false,
-        receipt:
-          outcome.status === "confirmed" ? (
-            <>
-              {mode === "mint" ? `Minted about ${estimate(current.trade.out)}.` : `Redeemed for about ${estimate(current.trade.out)}.`} <TxLink signature={outcome.signature} />
-            </>
-          ) : (
-            <>
-              Submitted, but its status could not be read yet. Check the transaction before trading again. <TxLink signature={outcome.signature} />
-            </>
-          ),
-      })
+      if (outcome.status === "confirmed") {
+        const done = mode === "mint" ? `Minted about ${estimate(current.trade.out)}` : `Redeemed for about ${estimate(current.trade.out)}`
+        toast.success(done, { id: outcome.signature, action: viewTransaction(outcome.signature), duration: 10_000 })
+      } else {
+        statusUnknown(outcome.signature)
+      }
       onDone()
     } catch (error) {
       if (error instanceof WalletRejectedError) {
         // Nothing was sent: the same review can be confirmed again.
-        onSubmission(undefined)
-        setMessage(error.message)
+        toast("Cancelled in your wallet", { description: "Nothing was sent." })
       } else if (error instanceof TradeFailedError) {
-        onSubmission({ inFlight: false, receipt: <>{error.message} <TxLink signature={error.signature} /></> })
+        toast.error("The trade failed", { id: error.signature, description: error.message, action: viewTransaction(error.signature), duration: Infinity })
       } else if (sent) {
-        onSubmission({ inFlight: false, receipt: <>Submitted, but its status could not be read. Check the transaction before trading again. <TxLink signature={sent} /></> })
+        statusUnknown(sent)
       } else {
         // The wallet may have sent it (SubmissionUnknownError), or building it failed.
-        onSubmission({ inFlight: false, receipt: error instanceof Error ? error.message : String(error) })
+        toast.error("The trade did not go through", { description: error instanceof Error ? error.message : String(error), duration: Infinity })
       }
       if (!(error instanceof WalletRejectedError)) onDone()
     } finally {
       setPhase("idle")
+      onInFlight(false)
       // Anything but a decline needs a fresh review before another trade.
       setReviewed((previous) => (previous === current ? undefined : previous))
     }
@@ -320,7 +305,7 @@ function LiveTrade({
   const busy = phase !== "idle"
   const label =
     phase === "reviewing"
-      ? "Checking against mainnet…"
+      ? "Checking on mainnet…"
       : phase === "signing"
         ? "Confirm in your wallet…"
         : phase === "confirming"
@@ -328,17 +313,14 @@ function LiveTrade({
           : reviewed
             ? `Confirm ${verb}`
             : `Review ${verb}`
+  const kept = mode === "mint" ? "USDC" : worldview.symbol
   return (
     <>
       {reviewed && (
-        <dl className="mt-4 divide-y divide-border rounded-lg bg-white/2.5 px-3 text-sm">
-          <div className="flex justify-between gap-4 py-2">
-            <dt className="font-medium">You get about</dt>
-            <dd className="font-mono font-medium tabular-nums">{estimate(reviewed.trade.out)}</dd>
-          </div>
-          <div className="flex justify-between gap-4 py-2">
-            <dt className="text-muted-foreground">Or at least (signed)</dt>
-            <dd className="font-mono tabular-nums">{exactAmount(reviewed.trade.minOut, unit)}</dd>
+        <dl className="mt-2 border-t border-border text-sm">
+          <div className="flex justify-between gap-4 pt-2">
+            <dt className="text-muted-foreground">Minimum received</dt>
+            <dd className="font-mono tabular-nums">{minimumAmount(reviewed.trade.minOut, unit)}</dd>
           </div>
         </dl>
       )}
@@ -349,19 +331,25 @@ function LiveTrade({
         {message ??
           problem ??
           (reviewed
-            ? "Checked against mainnet just now. The transaction refuses less than the minimum above."
-            : `Review checks the trade against mainnet before you sign. Orders fail rather than fill more than ${LAUNCH.maxSlippage * 100}% from the mark.`)}
+            ? `Checked on mainnet just now. If prices move and you would get less than the minimum, the trade is cancelled and you keep your ${kept}.`
+            : `Review checks the trade on mainnet before you sign. Each order fills within ${LAUNCH.maxSlippage * 100}% of the market price, or the trade is cancelled.`)}
       </p>
     </>
   )
 }
 
-function TxLink({ signature }: { signature: string }) {
-  return (
-    <a href={`https://solscan.io/tx/${signature}`} target="_blank" rel="noreferrer" className="text-foreground underline underline-offset-4">
-      View transaction
-    </a>
-  )
+/** A toast action that opens the transaction on Solscan. */
+function viewTransaction(signature: string) {
+  return { label: "View", onClick: () => window.open(`https://solscan.io/tx/${signature}`, "_blank", "noopener,noreferrer") }
+}
+
+function statusUnknown(signature: string) {
+  toast.warning("Submitted, but its status is unknown", {
+    id: signature,
+    description: "Check the transaction before trading again.",
+    action: viewTransaction(signature),
+    duration: Infinity,
+  })
 }
 
 /** The orders and fees a trade of this size would place, from Phoenix's marks. An estimate. */

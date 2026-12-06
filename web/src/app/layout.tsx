@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import { Geist, Geist_Mono, Mona_Sans } from "next/font/google"
 import { SiteFooter } from "@/components/site-footer"
 import { SiteHeader } from "@/components/site-header"
+import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { WalletProvider } from "@/components/wallet/wallet-provider"
 import "./globals.css"
@@ -30,6 +31,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <SiteFooter />
             </div>
           </TooltipProvider>
+          <Toaster />
         </WalletProvider>
       </body>
     </html>
