@@ -18,7 +18,8 @@
  *   pnpm ops nav <SYMBOL>
  *
  * Environment: RPC_URL (default: public mainnet), KEYPAIR (default: ../.local/keys/payer.json),
- * KEEPER_KEYPAIR (default: ../.local/keys/keeper.json), or KEEPER_SECRET (the keypair's JSON, for CI).
+ * KEEPER_KEYPAIR (default: ../.local/keys/keeper.json), or KEEPER_SECRET (the keypair's JSON; the Railway
+ * `keeper` service sets it and runs `pnpm ops keeper --send` every 15 minutes).
  *
  * The payer key becomes the worldview's admin; the keeper key its keeper. Mint and redeem send with a floor of 99%
  * of what their simulation delivered. One lookup table serves every worldview; `table` is safe to
