@@ -29,7 +29,10 @@ fn mint(context: &mut phoenix_rise_litesvm_test::SdkLocalnetContext, user: &Mint
     let ix = mint_ix(context, SYMBOL, user, usdc_in, 1);
     let meta = context.send_instructions_with_metadata(with_compute_budget(ix), &user.name, "mint");
     eprintln!("mint compute units: {}", meta.compute_units_consumed);
-    token_balance(context, &shares_account) - before
+    let minted = token_balance(context, &shares_account) - before;
+    // Mint returns the shares it minted, so a client can floor against its simulation exactly.
+    assert_eq!(meta.return_data.data, minted.to_le_bytes(), "return data");
+    minted
 }
 
 #[test]

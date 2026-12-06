@@ -12,7 +12,7 @@ import type { FundingMap } from "@/lib/phoenix"
 import { cn } from "@/lib/utils"
 import type { Pair, Worldview } from "@/lib/worldviews"
 
-type Data = { histories: Histories; funding?: FundingMap; onchain: Record<string, WorldviewOnchain> }
+type Data = { histories: Histories; funding?: FundingMap; onchain: Record<string, WorldviewOnchain> | undefined }
 
 export function PairVersus({ pair, histories, funding, onchain }: { pair: Pair } & Data) {
   const [first, second] = pair.tokens
@@ -47,8 +47,8 @@ export function PairVersus({ pair, histories, funding, onchain }: { pair: Pair }
 
 /** How the money in a pair splits between its two sides: a live poll on the question. */
 function MoneySplit({ first, second, onchain }: { first: Worldview; second: Worldview; onchain: Data["onchain"] }) {
-  const a = onchain[first.symbol]?.tvl ?? 0
-  const b = onchain[second.symbol]?.tvl ?? 0
+  const a = onchain?.[first.symbol]?.tvl ?? 0
+  const b = onchain?.[second.symbol]?.tvl ?? 0
   if (a + b <= 0) return null
   const share = a / (a + b)
   return (

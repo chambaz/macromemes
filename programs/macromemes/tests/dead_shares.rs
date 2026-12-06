@@ -3,6 +3,7 @@
 mod common;
 
 use common::*;
+use macromemes::error::MacroMemesError;
 use macromemes::instructions::view_nav::NavView;
 use macromemes::state::{CROSS_SUBACCOUNT, DEAD_SHARES};
 use phoenix_rise::ix::types::Side;
@@ -89,4 +90,19 @@ fn after_every_holder_exits_the_next_mint_is_priced_fairly() {
         "Bob's $50 is worth {value}"
     );
     assert_eq!(token_balance(&context, &dead_shares_key(SYMBOL)), DEAD_SHARES);
+}
+
+#[test]
+fn the_first_mint_must_lock_the_dead_shares_in_the_worldviews_own_account() {
+    // The check keeps the dead shares dead: pointing account 7 at the minter's own share account
+    // would hand them to the minter.
+    let mut context = setup();
+    hawk(&mut context);
+    let user = minter(&mut context, "taker0", SYMBOL, 1_000 * USDC);
+    let mut ix = mint_ix(&context, SYMBOL, &user, 100 * USDC, 1);
+    ix.accounts[7].pubkey = ata(&user.pubkey, &mint_key(SYMBOL));
+    assert_eq!(
+        expect_custom_error(&mut context, with_compute_budget(ix), &user.name),
+        MacroMemesError::InvalidAccount as u32
+    );
 }

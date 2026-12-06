@@ -3,7 +3,7 @@
  * redeem) in LiteSVM, against accounts copied from mainnet just now and the deployed Phoenix,
  * Ember and Hawkeye binaries. It checks the client, live markets and compute before real money.
  *
- *   pnpm fork [SYMBOL] [USDC] [BASKET]     default: HAWK 50
+ *   pnpm fork [SYMBOL] [USDC] [BASKET]     default: HAWK 100 (twice HAWK's minimum, so the half redeem is valid)
  *
  * The worldview's cross trader account must already exist on mainnet (onboarded). BASKET runs the
  * symbol's PDA with another worldview's legs, to measure baskets whose PDAs are not onboarded yet. The payer gets
@@ -12,7 +12,13 @@
 import { resolve } from "node:path"
 import { getAddressLookupTableEncoder } from "@solana-program/address-lookup-table"
 import { getSetComputeUnitLimitInstruction } from "@solana-program/compute-budget"
-import { AccountState, getCreateAssociatedTokenIdempotentInstructionAsync, getTokenDecoder, getTokenEncoder } from "@solana-program/token"
+import {
+  AccountState,
+  getCreateAssociatedTokenIdempotentInstructionAsync,
+  getTokenDecoder,
+  getTokenEncoder,
+  getTransferInstruction,
+} from "@solana-program/token"
 import {
   address,
   appendTransactionMessageInstructions,
@@ -69,7 +75,7 @@ const TOKEN_PROGRAM = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA")
 
 const rpc = createSolanaRpc(RPC_URL)
 const symbol = process.argv[2] ?? "HAWK"
-const usdc = Number(process.argv[3] ?? 50)
+const usdc = Number(process.argv[3] ?? 100)
 const basket = findWorldview(process.argv[4] ?? symbol)
 if (!basket) throw new Error(`Unknown worldview ${process.argv[4] ?? symbol}`)
 const worldview = { ...basket, symbol }
@@ -187,11 +193,11 @@ svm.setAccount({
   space: BigInt(tableData.length),
 })
 
-async function send(label: string, instructions: Instruction[], useTable = true) {
+async function send(label: string, instructions: Instruction[], useTable = true, feePayer: KeyPairSigner = payer) {
   svm.expireBlockhash()
   const message = pipe(
     createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayerSigner(payer, m),
+    (m) => setTransactionMessageFeePayerSigner(feePayer, m),
     (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: svm.latestBlockhash(), lastValidBlockHeight: 0n }, m),
     (m) => appendTransactionMessageInstructions([getSetComputeUnitLimitInstruction({ units: 1_400_000 }), ...instructions], m),
     (m) => (useTable ? compressTransactionMessageUsingAddressLookupTables(m, { [LOOKUP_TABLE]: table }) : m),
@@ -237,8 +243,27 @@ const worldviewAccount = svm.getAccount(accounts.worldview)
 if (!worldviewAccount.exists) throw new Error("the worldview account is missing after initialize")
 const state = worldviewCodec.decode(worldviewAccount.data)
 console.log(`  Phoenix calls: ${phoenixCalls} (keeper would ${phoenixCalls ? "send" : "skip"}); last rebalanced at ${state.lastRebalancedAt}`)
+// Half the shares go, by a plain SPL transfer, to a wallet with SOL but no USDC account: its redeem
+// must create the account for the payout.
+const recipient = await generateKeyPairSigner()
+svm.airdrop(recipient.address, lamports(1_000_000_000n))
+const recipientShares = await associatedTokenAddress(recipient.address, accounts.shareMint)
+const recipientUsdc = await associatedTokenAddress(recipient.address, USDC_MINT)
+await send("transfer half the shares", [
+  await getCreateAssociatedTokenIdempotentInstructionAsync({ payer, owner: recipient.address, mint: accounts.shareMint }),
+  getTransferInstruction({ source: payerShares, destination: recipientShares, authority: payer, amount: shares / 2n }),
+], false)
+const createRecipientUsdc = await getCreateAssociatedTokenIdempotentInstructionAsync({ payer: recipient, owner: recipient.address, mint: USDC_MINT })
+const redeemedHalf = await send(
+  "redeem half (new wallet, no USDC account)",
+  [createRecipientUsdc, redeemInstruction(exchange, accounts, recipient, recipientShares, recipientUsdc, shares / 2n, 1n)],
+  true,
+  recipient,
+)
+const returned = new DataView(redeemedHalf.returnData().data().buffer).getBigUint64(0, true)
+if (returned !== balance(recipientUsdc)) throw new Error(`redeem returned ${returned}, paid ${balance(recipientUsdc)}`)
+console.log(`  the new wallet received ${usd(balance(recipientUsdc))} (matches the returned amount)`)
 const before = balance(payerUsdc)
-await send("redeem half", [redeemInstruction(exchange, accounts, payer, payerShares, payerUsdc, shares / 2n, 1n)])
 await send("redeem the rest", [redeemInstruction(exchange, accounts, payer, payerShares, payerUsdc, balance(payerShares), 1n)])
-console.log(`  received ${usd(balance(payerUsdc) - before)} for ${usd(usdcIn)} deposited`)
+console.log(`  received ${usd(balance(payerUsdc) - before + balance(recipientUsdc))} in all for ${usd(usdcIn)} deposited`)
 await nav()

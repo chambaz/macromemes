@@ -3,8 +3,11 @@
  * transaction; add --send to send it.
  *
  *   pnpm ops plan                        what each worldview needs, and what is ready
- *   pnpm ops init <SYMBOL> [--send]      initialize a worldview (the payer must be the upgrade authority), then verify it
- *   pnpm ops verify <SYMBOL>             check a worldview's stored config, legs and mints against the app's config
+ *   pnpm ops init <SYMBOL> [--send]      initialize a worldview closed to deposits (cap 0), then verify it;
+ *                                        the payer must be the upgrade authority
+ *   pnpm ops verify <SYMBOL>             check a worldview's stored config, keys, mints and legs, and each leg's
+ *                                        market identity as decoded on chain
+ *   pnpm ops enable <SYMBOL> [--send]    verify, then open deposits up to the launch cap
  *   pnpm ops metadata <SYMBOL> [--send]  give its share token a name and image in wallets (Metaplex)
  *   pnpm ops table [--send]              create the shared address lookup table, or add missing addresses
  *   pnpm ops mint <SYMBOL> <USDC> [--send]
@@ -34,7 +37,10 @@ import {
   createKeyPairSignerFromBytes,
   createSolanaRpc,
   createSolanaRpcSubscriptions,
+  getAddressDecoder,
   getBase64Encoder,
+  none,
+  some,
   getSignatureFromTransaction,
   sendAndConfirmTransactionFactory,
   signTransactionMessageWithSigners,
@@ -56,6 +62,7 @@ import {
   mintInstruction,
   rebalanceInstruction,
   redeemInstruction,
+  updateConfigInstruction,
   viewNavInstruction,
   worldviewAccounts,
   type WorldviewAccounts,
@@ -65,6 +72,7 @@ import {
   buildMessage,
   floor,
   liveAccounts,
+  returnedAmount,
   lookupTables,
   MAX_COMPUTE_UNITS,
   sendUnits,
@@ -108,7 +116,7 @@ async function context(worldview: Worldview) {
   return { exchange, ...(await liveAccounts(rpc, worldview, exchange)) }
 }
 
-/** Builds, signs and simulates a transaction; sends it with --send. `watch` is a token account whose
+/** Builds and simulates a transaction (unsigned); signs and sends it with --send. `sendInstructions`
  * balance after the simulation is returned, so callers can set a floor from the quote. */
 async function run(
   label: string,
@@ -116,8 +124,8 @@ async function run(
   instructions: Instruction[],
   tables: Record<Address, Address[]> = {},
   options: {
-    watch?: Address
-    sendInstructions?: (simulated: bigint) => Instruction[]
+    /** The instructions to send, built from the simulation (for example with a floor from it). */
+    sendInstructions?: (simulation: Awaited<ReturnType<typeof simulate>>) => Instruction[]
     /** Decides from the simulation whether to send; by default, send whenever --send is given. */
     worthSending?: (logs: readonly string[]) => boolean
   } = {},
@@ -125,22 +133,21 @@ async function run(
   const build = async (units: number, body: Instruction[]) => buildMessage(rpc, signer, body, tables, units)
   let simulation
   try {
-    simulation = await simulate(rpc, await build(MAX_COMPUTE_UNITS, instructions), options.watch)
+    simulation = await simulate(rpc, await build(MAX_COMPUTE_UNITS, instructions))
   } catch (error) {
     if (error instanceof SimulationError) console.log(error.logs.slice(-12).join("\n"))
     throw new Error(`${label} fails in simulation: ${error instanceof Error ? error.message : error}`)
   }
   console.log(`${label}: simulation ok, ${simulation.units.toLocaleString()} compute units, ${simulation.bytes} bytes`)
-  const simulatedBalance = simulation.watched
-  if (!send || (options.worthSending && !options.worthSending(simulation.logs))) return { simulation, simulatedBalance, sent: false }
-  const body = options.sendInstructions ? options.sendInstructions(simulatedBalance) : instructions
+  if (!send || (options.worthSending && !options.worthSending(simulation.logs))) return { simulation, sent: false }
+  const body = options.sendInstructions ? options.sendInstructions(simulation) : instructions
   const transaction = await signTransactionMessageWithSigners(await build(sendUnits(simulation.units), body))
   const rpcSubscriptions = createSolanaRpcSubscriptions(RPC_URL.replace(/^http/, "ws"))
   await sendAndConfirmTransactionFactory({ rpc, rpcSubscriptions })(transaction as Parameters<ReturnType<typeof sendAndConfirmTransactionFactory>>[0], {
     commitment: "confirmed",
   })
   console.log(`${label}: confirmed https://solscan.io/tx/${getSignatureFromTransaction(transaction)}`)
-  return { simulation, simulatedBalance, sent: true }
+  return { simulation, sent: true }
 }
 
 /** Token balance of an account, or 0 if it does not exist yet. */
@@ -212,7 +219,8 @@ async function init(worldview: Worldview) {
     keeper: (await keeper()).address,
     leverageBps: LEVERAGE * 10_000,
     maxSlippageBps: LAUNCH.maxSlippage * 10_000,
-    depositCap: BigInt(LAUNCH.depositCap * ATOMS_PER_USDC),
+    // Closed to deposits until `verify` passes and `enable` opens it.
+    depositCap: 0n,
     minMint: BigInt(worldview.minMint * ATOMS_PER_USDC),
   })
   const { sent } = await run(`initialize ${worldview.symbol}`, signer, [ix])
@@ -242,7 +250,8 @@ async function verify(worldview: Worldview) {
   check("collateral mint", exchange.collateralMint, PHOENIX_COLLATERAL_MINT)
   check("leverage", state.leverageBps, LEVERAGE * 10_000)
   check("max slippage", state.maxSlippageBps, LAUNCH.maxSlippage * 10_000)
-  check("deposit cap", state.depositCap, BigInt(LAUNCH.depositCap * ATOMS_PER_USDC))
+  const launchCap = BigInt(LAUNCH.depositCap * ATOMS_PER_USDC)
+  if (state.depositCap !== 0n && state.depositCap !== launchCap) problems.push(`deposit cap: stored ${state.depositCap}, expected 0 or ${launchCap}`)
   check("min mint", state.minMint, BigInt(worldview.minMint * ATOMS_PER_USDC))
   check("leg count", state.legCount, expected.legs.length)
   expected.legs.forEach((leg, i) => {
@@ -251,12 +260,52 @@ async function verify(worldview: Worldview) {
       check(`leg ${i} (${worldview.legs[i].market}) ${field}`, stored[field], leg[field])
     }
   })
-  const books = await rpc.getMultipleAccounts(expected.legs.map((leg) => leg.orderbook), { encoding: "base64", dataSlice: { offset: 0, length: 0 } }).send()
-  books.value.forEach((book, i) => {
-    if (book?.owner !== PHOENIX_PROGRAM_ID) problems.push(`leg ${i} (${worldview.legs[i].market}) order book is not a Phoenix account`)
-  })
+  problems.push(...(await marketIdentityProblems(worldview, state.legs.slice(0, state.legCount))))
   if (problems.length > 0) throw new Error(`${worldview.symbol} does not match:\n  ${problems.join("\n  ")}`)
-  console.log(`${worldview.symbol}: verified config, keys, mints and ${expected.legs.length} legs`)
+  console.log(`${worldview.symbol}: verified config, keys, mints and ${expected.legs.length} legs; deposits ${state.depositCap === 0n ? "closed" : "open"}`)
+}
+
+/**
+ * Checks each stored leg against its market as Phoenix stores it on chain, independently of
+ * Phoenix's HTTP API (which initialize took the legs from): the order book's symbol and asset ID,
+ * and the spline's link back to that order book. Layouts (phoenix-rise OrderbookHeader and
+ * SplineCollectionHeaderLayout) were checked against mainnet GOLD:
+ *   order book: asset_id u32 at byte 32, asset_symbol [u8; 16] at byte 40
+ *   spline:     market [u8; 32] at byte 8, asset_symbol [u8; 16] at byte 40
+ */
+async function marketIdentityProblems(worldview: Worldview, legs: { assetId: number; orderbook: Address; spline: Address }[]) {
+  const problems: string[] = []
+  const read = async (keys: Address[]) =>
+    (await rpc.getMultipleAccounts(keys, { encoding: "base64", dataSlice: { offset: 0, length: 56 } }).send()).value
+  const [books, splines] = await Promise.all([read(legs.map((leg) => leg.orderbook)), read(legs.map((leg) => leg.spline))])
+  const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes).replace(/\0+$/, "")
+  legs.forEach((leg, i) => {
+    const market = worldview.legs[i].market
+    const book = books[i]
+    const spline = splines[i]
+    if (book?.owner !== PHOENIX_PROGRAM_ID || spline?.owner !== PHOENIX_PROGRAM_ID) {
+      problems.push(`leg ${i} (${market}): order book or spline is not a Phoenix account`)
+      return
+    }
+    const bookBytes = getBase64Encoder().encode(book.data[0])
+    const splineBytes = getBase64Encoder().encode(spline.data[0])
+    const assetId = new DataView(bookBytes.buffer, bookBytes.byteOffset).getUint32(32, true)
+    if (text(bookBytes.slice(40, 56)) !== market) problems.push(`leg ${i}: order book is ${text(bookBytes.slice(40, 56))} on chain, expected ${market}`)
+    if (assetId !== leg.assetId) problems.push(`leg ${i} (${market}): order book asset ${assetId} on chain, stored ${leg.assetId}`)
+    if (getAddressDecoder().decode(splineBytes.slice(8, 40)) !== leg.orderbook) problems.push(`leg ${i} (${market}): spline belongs to another order book`)
+    if (text(splineBytes.slice(40, 56)) !== market) problems.push(`leg ${i}: spline is ${text(splineBytes.slice(40, 56))} on chain, expected ${market}`)
+  })
+  return problems
+}
+
+/** Verifies the worldview, then opens it to deposits up to the launch cap. */
+async function enable(worldview: Worldview) {
+  await verify(worldview)
+  const { accounts } = await context(worldview)
+  const signer = await payer()
+  const cap = BigInt(LAUNCH.depositCap * ATOMS_PER_USDC)
+  const ix = updateConfigInstruction(accounts, signer, { paused: none(), admin: none(), keeper: none(), depositCap: some(cap), minMint: none(), maxSlippageBps: none() })
+  await run(`enable ${worldview.symbol} (cap ${usd(cap)})`, signer, [ix])
 }
 
 /** Wallets show the share token with this name, ticker and the image in its metadata JSON. */
@@ -319,14 +368,12 @@ async function table() {
 }
 
 async function userAccounts(signer: KeyPairSigner, accounts: WorldviewAccounts) {
+  const create = (mint: Address) => getCreateAssociatedTokenIdempotentInstructionAsync({ payer: signer, owner: signer.address, mint })
   return {
     usdc: await associatedTokenAddress(signer.address, USDC_MINT),
     shares: await associatedTokenAddress(signer.address, accounts.shareMint),
-    createShares: await getCreateAssociatedTokenIdempotentInstructionAsync({
-      payer: signer,
-      owner: signer.address,
-      mint: accounts.shareMint,
-    }),
+    createShares: await create(accounts.shareMint),
+    createUsdc: await create(USDC_MINT),
   }
 }
 
@@ -335,14 +382,13 @@ async function mint(worldview: Worldview, usdc: number) {
   const signer = await payer()
   const user = await userAccounts(signer, accounts)
   const usdcIn = BigInt(Math.round(usdc * ATOMS_PER_USDC))
-  const held = await tokenBalance(user.shares)
   const ix = (minShares: bigint) => mintInstruction(exchange, accounts, signer, user.usdc, user.shares, usdcIn, minShares)
-  const { simulatedBalance } = await run(`mint ${usd(usdcIn)} of ${worldview.symbol}`, signer, [user.createShares, ix(1n)], await lookupTables(rpc), {
-    watch: user.shares,
+  const { simulation } = await run(`mint ${usd(usdcIn)} of ${worldview.symbol}`, signer, [user.createShares, ix(1n)], await lookupTables(rpc), {
     // Send with a floor of 99% of the shares the simulation minted.
-    sendInstructions: (balance) => [user.createShares, ix(floor(balance - held))],
+    sendInstructions: (simulated) => [user.createShares, ix(floor(returnedAmount(simulated)))],
   })
-  console.log(`quote: ${usd(simulatedBalance - held)} shares; sends with a floor of ${usd(floor(simulatedBalance - held))}`)
+  const shares = returnedAmount(simulation)
+  console.log(`quote: ${usd(shares)} shares; sends with a floor of ${usd(floor(shares))}`)
 }
 
 async function redeem(worldview: Worldview, amount: string) {
@@ -352,14 +398,14 @@ async function redeem(worldview: Worldview, amount: string) {
   const balance = await tokenBalance(user.shares)
   const shares = amount === "all" ? balance : BigInt(Math.round(Number(amount) * ATOMS_PER_USDC))
   if (shares === 0n || shares > balance) throw new Error(`hold ${balance} share atoms; cannot redeem ${shares}`)
-  const usdcBefore = await tokenBalance(user.usdc)
   const ix = (minUsdc: bigint) => redeemInstruction(exchange, accounts, signer, user.shares, user.usdc, shares, minUsdc)
-  const { simulatedBalance } = await run(`redeem ${usd(shares)} shares of ${worldview.symbol}`, signer, [ix(1n)], await lookupTables(rpc), {
-    watch: user.usdc,
+  // The payout needs a USDC account: create it if this wallet has none.
+  const { simulation } = await run(`redeem ${usd(shares)} shares of ${worldview.symbol}`, signer, [user.createUsdc, ix(1n)], await lookupTables(rpc), {
     // Send with a floor of 99% of the USDC the simulation paid.
-    sendInstructions: (balance) => [ix(floor(balance - usdcBefore))],
+    sendInstructions: (simulated) => [user.createUsdc, ix(floor(returnedAmount(simulated)))],
   })
-  console.log(`quote: ${usd(simulatedBalance - usdcBefore)} USDC; sends with a floor of ${usd(floor(simulatedBalance - usdcBefore))}`)
+  const usdcOut = returnedAmount(simulation)
+  console.log(`quote: ${usd(usdcOut)} USDC; sends with a floor of ${usd(floor(usdcOut))}`)
 }
 
 /** A rebalance does work only if it calls Phoenix (to trade or move collateral); Hawkeye reads are free. */
@@ -415,6 +461,7 @@ const commands: Record<string, () => Promise<unknown>> = {
   plan,
   init: () => init(worldviewArg()),
   verify: () => verify(worldviewArg()),
+  enable: () => enable(worldviewArg()),
   metadata: () => metadata(worldviewArg()),
   table,
   mint: () => mint(worldviewArg(), Number(args[1])),

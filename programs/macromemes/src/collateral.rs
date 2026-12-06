@@ -72,6 +72,7 @@ pub fn release_isolated(
 ) -> ProgramResult {
     // What each isolated account can still move after returning its excess.
     let mut spare = [0u64; MAX_LEGS];
+    let mut moved = false;
     for (i, account) in venue.traders.isolated() {
         let margin = margins.isolated(i);
         let target = isolated_target(equity, legs[i].weight_bps);
@@ -82,14 +83,21 @@ pub fn release_isolated(
         let amount = excess.min(margin.withdrawable);
         if amount > 0 {
             transfer_collateral(&venue.phoenix, authority, account, venue.traders.cross, amount)?;
+            moved = true;
         }
         spare[i] = margin.withdrawable - amount;
     }
     if cross_needs == 0 {
         return Ok(());
     }
-    // The cross account changed with the moves above, so read it again.
-    let mut shortfall = cross_needs.saturating_sub(venue.hawkeye.margin(venue.traders.cross)?.withdrawable);
+    // The cross account changed only if a move above reached it; otherwise the snapshot holds (and
+    // a basket with no isolated legs saves a Hawkeye read on every redeem).
+    let cross_withdrawable = if moved {
+        venue.hawkeye.margin(venue.traders.cross)?.withdrawable
+    } else {
+        margins.cross.withdrawable
+    };
+    let mut shortfall = cross_needs.saturating_sub(cross_withdrawable);
     for (i, account) in venue.traders.isolated() {
         if shortfall == 0 {
             break;

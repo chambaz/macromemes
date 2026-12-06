@@ -36,7 +36,9 @@ export default async function WorldviewPage({ params }: PageProps<"/[symbol]">) 
   if (!worldview || !pair || !rival) notFound()
 
   const [histories, funding, onchain] = await Promise.all([loadHistories(), loadFunding(), loadOnchain()])
-  const live = onchain[worldview.symbol]
+  const live = onchain?.[worldview.symbol]
+  // On chain: live, not initialized yet, or unknown because Solana could not be read.
+  const chain = !onchain ? "unknown" : live ? "live" : "new"
   const daily = histories.daily?.[worldview.symbol]
   const hourly = histories.hourly?.[worldview.symbol]
 
@@ -91,7 +93,7 @@ export default async function WorldviewPage({ params }: PageProps<"/[symbol]">) 
 
       <div className="mt-10 grid grid-cols-1 gap-12 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <aside className="lg:sticky lg:top-6 lg:col-start-2 lg:row-start-1 lg:self-start">
-          <TradePanel symbol={worldview.symbol} navPerShare={live?.navPerShare} initialized={live !== undefined} paused={live?.paused} />
+          <TradePanel symbol={worldview.symbol} navPerShare={live?.navPerShare} chain={chain} paused={live?.paused} />
         </aside>
         <div className="flex flex-col gap-12 lg:col-start-1 lg:row-start-1">
           <section aria-labelledby="performance">
@@ -171,7 +173,7 @@ function OddsStat({ funding }: { funding: number | undefined }) {
 function Keeper({ live }: { live?: WorldviewOnchain }) {
   return (
     <p className="mt-4 max-w-prose text-base text-pretty text-muted-foreground sm:text-sm">
-      A keeper checks the basket every 15 minutes and trades it back to its weights when a leg drifts more than 10%.{" "}
+      A keeper checks the basket every 15 minutes and, when a leg drifts more than 10%, trades it back to its weights (when the order book lets it fill).{" "}
       <span className="text-foreground">
         {!live ? (
           "Not live yet."

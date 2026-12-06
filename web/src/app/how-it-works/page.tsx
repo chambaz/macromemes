@@ -44,14 +44,17 @@ export default function HowItWorks() {
         <Section title="Redeem">
           <p>
             You burn tokens. The program closes your share of every leg and pays you USDC, minus your own closing fees.
-            Redeem can never be paused, so you can always exit.
+            Nobody can pause redeems. A redeem still needs Phoenix to fill: if a market is closed or its book too thin
+            to fill within the slippage limit, try again later. If Phoenix ever retired one of a basket&apos;s markets,
+            exits would need a program upgrade.
           </p>
         </Section>
 
         <Section title="Leverage">
           <p>
             Each basket is held at {LEVERAGE}x. Each 1% the basket moves for the view earns the token about 2%; each 1%
-            against it costs about 2%. When prices move, the weights drift, and a keeper trades them back to {LEVERAGE}x.
+            against it costs about 2%. When prices move, the weights drift. A keeper checks every 15 minutes and trades a leg back once it drifts
+            more than 10%, when the order book lets it fill.
           </p>
         </Section>
 

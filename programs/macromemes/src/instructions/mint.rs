@@ -5,6 +5,8 @@
 //! their own slippage and fees, and their trades never revalue other holders. The first mint
 //! prices a share at one USDC atom and locks `DEAD_SHARES` of it in the worldview's own account.
 //!
+//! Returns the shares minted (u64, little-endian) as return data.
+//!
 //! Orders are fill-or-kill and fail rather than fill more than `max_slippage_bps` from Phoenix's
 //! mark price, which is oracle-weighted and clamped against the book.
 //!
@@ -23,6 +25,7 @@
 use borsh::{BorshDeserialize, BorshSerialize};
 use pinocchio::account_info::AccountInfo;
 use pinocchio::instruction::Signer;
+use pinocchio::program::set_return_data;
 use pinocchio::program_error::ProgramError;
 use pinocchio::{ProgramResult, seeds};
 use pinocchio_token::instructions::{MintTo, Transfer};
@@ -31,8 +34,10 @@ use pinocchio_token::state::Mint;
 use crate::collateral::fund_isolated;
 use crate::cpi::{Authority, Order, Vaults, ember_deposit, market_order, phoenix_deposit};
 use crate::error::MacroMemesError;
-use crate::math::{limit_price_ticks, mark_move_pnl, open_side, order_base_lots, shares_to_mint};
-use crate::phoenix::Position;
+use crate::math::{
+    first_minter_shares, limit_price_ticks, mark_move_pnl, open_side, order_base_lots, shares_to_mint,
+};
+use crate::phoenix::{Position, deposit_cooldown_slots};
 use crate::state::{DEAD_SHARES, MAX_LEGS, WORLDVIEW_SEED, Worldview, associated_token_address};
 use crate::venue::Venue;
 
@@ -88,6 +93,11 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     )?;
     if !venue.all_markets_active() {
         return Err(MacroMemesError::MarketNotActive.into());
+    }
+    // While Phoenix's deposit cooldown runs, any deposit blocks every withdrawal from the shared
+    // trader accounts, so one mint could hold up all redeems. Mainnet has none today.
+    if deposit_cooldown_slots(venue.hawkeye.global_config)? != 0 {
+        return Err(MacroMemesError::DepositCooldownActive.into());
     }
 
     // Snapshot before any money moves.
@@ -171,10 +181,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         if dead_shares.key() != &associated_token_address(worldview_account.key(), share_mint.key()) {
             return Err(MacroMemesError::InvalidAccount.into());
         }
-        shares = shares
-            .checked_sub(DEAD_SHARES)
-            .filter(|&rest| rest > 0)
-            .ok_or(MacroMemesError::MintTooSmall)?;
+        shares = first_minter_shares(shares)?;
         MintTo {
             mint: share_mint,
             account: dead_shares,
@@ -192,7 +199,11 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         mint_authority: worldview_account,
         amount: shares,
     }
-    .invoke_signed(&signer)
+    .invoke_signed(&signer)?;
+    // The shares minted, so a client's simulation reads the exact amount to floor against. Last,
+    // because a later CPI could overwrite it.
+    set_return_data(&shares.to_le_bytes());
+    Ok(())
 }
 
 /// Each leg's position on the trader account that holds it. Slots past the last leg are empty.

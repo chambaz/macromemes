@@ -61,7 +61,23 @@ pub fn setup() -> SdkLocalnetContext {
         set_upnl_for_withdrawals(&mut context, market, 0);
     }
     install_upgrade_authority(&mut context);
+    // The fixture runs a 150-slot deposit cooldown; mainnet has none, and mint refuses to run
+    // under one (see `set_deposit_cooldown`).
+    set_deposit_cooldown(&mut context, 0);
     context
+}
+
+/// Sets Phoenix's `deposit_cooldown_period_in_slots` in the global config.
+pub fn set_deposit_cooldown(context: &mut SdkLocalnetContext, slots: u64) {
+    use phoenix_rise::accounts::global_config::GlobalConfig;
+    let key = *PHOENIX_GLOBAL_CONFIGURATION;
+    let mut account = context.svm.get_account(&key).unwrap();
+    // GlobalConfigPrefixRaw: the cooldown is the u64 at byte 512, after quote_decimals at 505.
+    assert_eq!(account.data[505], 6, "global config layout changed");
+    account.data[512..520].copy_from_slice(&slots.to_le_bytes());
+    let config = GlobalConfig::try_from_account_bytes(&account.data).unwrap();
+    assert_eq!(config.deposit_cooldown_period_in_slots(), slots);
+    context.svm.set_account(key, account).unwrap();
 }
 
 /// BPF upgradeable loader, which owns a deployed program's ProgramData account.

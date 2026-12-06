@@ -1,6 +1,5 @@
 import { fetchAddressLookupTable } from "@solana-program/address-lookup-table"
 import { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget"
-import { getTokenDecoder } from "@solana-program/token"
 import {
   appendTransactionMessageInstructions,
   compileTransaction,
@@ -17,7 +16,9 @@ import {
   type SolanaRpcApiMainnet,
   type TransactionSigner,
 } from "@solana/kit"
+import { worldviewAddress } from "@/lib/program/addresses"
 import { worldviewCodec } from "@/lib/program/codecs"
+import { PROGRAM_ID } from "@/lib/program/constants"
 import deployment from "@/lib/program/deployment.json"
 import type { Exchange } from "@/lib/program/exchange"
 import { worldviewAccounts, type WorldviewAccounts } from "@/lib/program/instructions"
@@ -34,12 +35,12 @@ export const floor = (amount: bigint) => (amount * 9_900n) / 10_000n
 
 /**
  * A worldview's accounts. Once it is initialized, its legs come from chain: those are what the
- * program checks, whatever the app's config says.
+ * program checks, whatever the app's config says, and reading them needs no market lookup. Only an
+ * uninitialized worldview takes its legs from the config.
  */
 export async function liveAccounts(rpc: Rpc<SolanaRpcApiMainnet>, worldview: Worldview, exchange: Exchange) {
-  const configured = await worldviewAccounts(worldview.symbol, programLegs(worldview, exchange), exchange)
-  const { value } = await rpc.getAccountInfo(configured.worldview, { encoding: "base64" }).send()
-  if (!value) return { accounts: configured, initialized: false }
+  const { value } = await rpc.getAccountInfo(await worldviewAddress(worldview.symbol), { encoding: "base64" }).send()
+  if (!value) return { accounts: await worldviewAccounts(worldview.symbol, programLegs(worldview, exchange), exchange), initialized: false }
   const state = worldviewCodec.decode(getBase64Encoder().encode(value.data[0]))
   const accounts = await worldviewAccounts(worldview.symbol, state.legs.slice(0, state.legCount), exchange)
   return { accounts, initialized: true, state }
@@ -88,11 +89,8 @@ export class SimulationError extends Error {
   }
 }
 
-/**
- * Simulates a message without signatures. Returns the compute it used, its size, its logs, its return data, and the
- * balance of `watch` (a token account) after it ran, so a caller can set a floor from the result.
- */
-export async function simulate(rpc: Rpc<SolanaRpcApiMainnet>, message: Awaited<ReturnType<typeof buildMessage>>, watch?: Address) {
+/** Simulates a message without signatures. Returns the compute it used, its size, its logs and its return data. */
+export async function simulate(rpc: Rpc<SolanaRpcApiMainnet>, message: Awaited<ReturnType<typeof buildMessage>>) {
   const wire = getBase64EncodedWireTransaction(compileTransaction(message))
   const bytes = getBase64Encoder().encode(wire).length
   if (bytes > MAX_TRANSACTION_BYTES) {
@@ -103,20 +101,26 @@ export async function simulate(rpc: Rpc<SolanaRpcApiMainnet>, message: Awaited<R
       encoding: "base64",
       sigVerify: false,
       replaceRecentBlockhash: true,
-      accounts: { addresses: watch ? [watch] : [], encoding: "base64" },
     })
     .send()
   const logs = value.logs ?? []
   if (value.err) throw new SimulationError(describeError(value.err), logs)
-  const watched = value.accounts[0]
   return {
     units: Number(value.unitsConsumed ?? BigInt(MAX_COMPUTE_UNITS)),
     bytes,
     logs,
     /** What the program returned with set_return_data (view_nav does), if anything. */
     returnData: value.returnData ?? undefined,
-    watched: watched ? getTokenDecoder().decode(getBase64Encoder().encode(watched.data[0])).amount : 0n,
   }
+}
+
+/** The u64 a mint or redeem returns: the shares it minted, or the USDC atoms it paid out. */
+export function returnedAmount(simulation: Awaited<ReturnType<typeof simulate>>): bigint {
+  const data = simulation.returnData?.data[0]
+  if (simulation.returnData?.programId !== PROGRAM_ID || !data) throw new Error("The program returned no amount")
+  const bytes = getBase64Encoder().encode(data)
+  if (bytes.length !== 8) throw new Error("The program returned an unexpected amount")
+  return new DataView(bytes.buffer, bytes.byteOffset, 8).getBigUint64(0, true)
 }
 
 /** Compute to request when sending: what the simulation used, plus a margin. */
@@ -134,6 +138,7 @@ const PROGRAM_ERRORS: Record<number, string> = {
   6019: "Prices moved more than the slippage limit. Try again.",
   6020: "Phoenix would queue this withdrawal, so nothing was redeemed. Try a smaller amount or try again later.",
   6022: "That amount is too small to redeem.",
+  6023: "Phoenix is running a deposit cooldown, so minting is paused. Redeeming still works.",
 }
 
 /** Turns a simulation or transaction error into a sentence, naming the program error if there is one. */

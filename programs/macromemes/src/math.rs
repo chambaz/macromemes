@@ -6,7 +6,7 @@
 use phoenix_rise::ix::types::Side;
 
 use crate::error::MacroMemesError;
-use crate::state::BPS;
+use crate::state::{BPS, DEAD_SHARES};
 
 type Result<T> = core::result::Result<T, MacroMemesError>;
 
@@ -81,6 +81,15 @@ pub fn mark_move_pnl(base_lots: i64, mark_before: u64, mark_after: u64, tick_siz
 
 /// Shares for a mint. `equity_before_post` is the pre-mint equity revalued at the post-trade
 /// marks, so the minter's own trades never revalue other holders.
+/// The first minter's shares: all the first mint's shares but the `DEAD_SHARES` locked for good.
+/// A first mint must leave the minter something.
+pub fn first_minter_shares(shares: u64) -> Result<u64> {
+    shares
+        .checked_sub(DEAD_SHARES)
+        .filter(|&rest| rest > 0)
+        .ok_or(MacroMemesError::MintTooSmall)
+}
+
 pub fn shares_to_mint(supply: u64, equity_before_post: i64, equity_after: i64) -> Result<u64> {
     let added = i128::from(equity_after) - i128::from(equity_before_post);
     if added <= 0 {
@@ -120,6 +129,19 @@ pub fn redeem_payout(shares: u64, supply: u64, equity_before_post: i64, equity_a
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_first_mint_must_cover_the_dead_shares() {
+        assert_eq!(first_minter_shares(DEAD_SHARES + 7), Ok(7));
+        assert_eq!(
+            first_minter_shares(DEAD_SHARES),
+            Err(MacroMemesError::MintTooSmall)
+        );
+        assert_eq!(
+            first_minter_shares(DEAD_SHARES - 1),
+            Err(MacroMemesError::MintTooSmall)
+        );
+    }
 
     #[test]
     fn sizes_orders_from_deposit_leverage_and_weight() {

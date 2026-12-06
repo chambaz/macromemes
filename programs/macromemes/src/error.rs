@@ -27,6 +27,8 @@ pub enum MacroMemesError {
     WithdrawalQueued = 6020,
     Unauthorized = 6021,
     RedeemTooSmall = 6022,
+    /// Phoenix's deposit cooldown is on: a mint would block every withdrawal for its duration.
+    DepositCooldownActive = 6023,
 }
 
 impl From<MacroMemesError> for ProgramError {

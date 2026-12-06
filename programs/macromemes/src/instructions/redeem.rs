@@ -23,6 +23,7 @@ use phoenix_rise::accounts::withdraw_queue::WithdrawQueueHeader;
 use phoenix_rise::ix::types::Side;
 use pinocchio::account_info::AccountInfo;
 use pinocchio::instruction::Signer;
+use pinocchio::program::set_return_data;
 use pinocchio::program_error::ProgramError;
 use pinocchio::{ProgramResult, seeds};
 use pinocchio_token::instructions::{Burn, Transfer};
@@ -224,7 +225,10 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         authority: user,
         amount: params.shares,
     }
-    .invoke()
+    .invoke()?;
+    // The USDC paid out, so a client's simulation reads the exact amount to floor against.
+    set_return_data(&to_user.to_le_bytes());
+    Ok(())
 }
 
 /// Phoenix's fee for an immediate USDC withdrawal, from its withdraw queue header.

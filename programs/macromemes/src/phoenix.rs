@@ -282,3 +282,11 @@ impl Margins {
         self.isolated[i]
     }
 }
+
+/// Phoenix's `deposit_cooldown_period_in_slots`, from its global config account.
+pub fn deposit_cooldown_slots(global_config: &AccountInfo) -> Result<u64, ProgramError> {
+    let data = global_config.try_borrow_data()?;
+    let config = phoenix_rise::accounts::global_config::GlobalConfig::try_from_account_bytes(&data)
+        .map_err(|_| ProgramError::from(MacroMemesError::InvalidAccount))?;
+    Ok(config.deposit_cooldown_period_in_slots())
+}

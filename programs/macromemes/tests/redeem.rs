@@ -44,7 +44,10 @@ fn redeem(context: &mut SdkLocalnetContext, user: &Minter, shares: u64) -> u64 {
     let ix = redeem_ix(context, SYMBOL, user, shares, 1);
     let meta = context.send_instructions_with_metadata(with_compute_budget(ix), &user.name, "redeem");
     eprintln!("redeem compute units: {}", meta.compute_units_consumed);
-    token_balance(context, &user.usdc) - before
+    let received = token_balance(context, &user.usdc) - before;
+    // Redeem returns the USDC it paid, so a client can floor against its simulation exactly.
+    assert_eq!(meta.return_data.data, received.to_le_bytes(), "return data");
+    received
 }
 
 #[test]

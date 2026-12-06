@@ -9,8 +9,8 @@ import { ATOMS_PER_USDC, USDC_MINT } from "@/lib/program/constants"
 const REFRESH_MS = 15_000
 const LAMPORTS_PER_SOL = 1_000_000_000
 
-/** What a wallet holds for trading a worldview: its shares, USDC and SOL, in whole units. */
-export type Holdings = { shares: number; usdc: number; sol: number }
+/** What a wallet holds for trading a worldview: its shares, USDC and SOL, in whole units, and its shares exactly. */
+export type Holdings = { shares: number; sharesAtoms: bigint; usdc: number; sol: number }
 
 export function useHoldings(symbol: string, owner: string | undefined) {
   return useSWR(
@@ -24,12 +24,18 @@ export function useHoldings(symbol: string, owner: string | undefined) {
         associatedTokenAddress(wallet, USDC_MINT),
       ])
       const { value } = await rpc.getMultipleAccounts([sharesAccount, usdcAccount], { encoding: "jsonParsed" }).send()
-      const amount = (account: (typeof value)[number]) => {
+      const atoms = (account: (typeof value)[number]) => {
         const data = account?.data as { parsed?: { info?: { tokenAmount?: { amount?: string } } } } | undefined
-        return Number(data?.parsed?.info?.tokenAmount?.amount ?? 0) / ATOMS_PER_USDC
+        return BigInt(data?.parsed?.info?.tokenAmount?.amount ?? 0)
       }
       const { value: lamports } = await rpc.getBalance(wallet).send()
-      return { shares: amount(value[0]), usdc: amount(value[1]), sol: Number(lamports) / LAMPORTS_PER_SOL }
+      const sharesAtoms = atoms(value[0])
+      return {
+        shares: Number(sharesAtoms) / ATOMS_PER_USDC,
+        sharesAtoms,
+        usdc: Number(atoms(value[1])) / ATOMS_PER_USDC,
+        sol: Number(lamports) / LAMPORTS_PER_SOL,
+      }
     },
     { refreshInterval: REFRESH_MS },
   )

@@ -1,10 +1,10 @@
 import { address, createNoopSigner, createSolanaRpc, getBase64Encoder, mainnet } from "@solana/kit"
 import { cacheLife } from "next/cache"
+import { worldviewAddress } from "@/lib/program/addresses"
 import { navCodec, worldviewCodec } from "@/lib/program/codecs"
 import { ATOMS_PER_USDC } from "@/lib/program/constants"
 import { fetchExchange, type Exchange } from "@/lib/program/exchange"
 import { viewNavInstruction, worldviewAccounts, type WorldviewAccounts } from "@/lib/program/instructions"
-import { programLegs } from "@/lib/program/legs"
 import { buildMessage, lookupTables, simulate } from "@/lib/program/transaction"
 import { WORLDVIEWS } from "@/lib/worldviews"
 
@@ -35,28 +35,26 @@ async function viewNav(rpc: Rpc, exchange: Exchange, accounts: WorldviewAccounts
 
 /**
  * Every initialized worldview's TVL, share price, pause flag and last rebalance, refreshed every two
- * minutes. Worldviews that are not initialized are left out. One NAV read failing leaves only that
- * worldview's TVL and share price unknown.
+ * minutes. Worldviews that are not initialized are left out. Worldviews are found by their symbols
+ * and read with their stored legs, so no market lookup can hide one; one NAV read failing leaves
+ * only that worldview's TVL and share price unknown.
  */
 async function getOnchain(): Promise<Record<string, WorldviewOnchain>> {
   "use cache"
   cacheLife({ stale: 60, revalidate: 120, expire: 3600 })
   // `||`: an unset variable can arrive as an empty string.
   const rpc = createSolanaRpc(mainnet(process.env.RPC_URL || "https://api.mainnet-beta.solana.com"))
-  const exchange = await fetchExchange()
-  const configured = await Promise.all(
-    WORLDVIEWS.map((worldview) => worldviewAccounts(worldview.symbol, programLegs(worldview, exchange), exchange)),
-  )
-  const { value } = await rpc.getMultipleAccounts(configured.map((accounts) => accounts.worldview), { encoding: "base64" }).send()
+  const addresses = await Promise.all(WORLDVIEWS.map((worldview) => worldviewAddress(worldview.symbol)))
+  const { value } = await rpc.getMultipleAccounts(addresses, { encoding: "base64" }).send()
   if (value.every((account) => !account)) return {}
-  const tables = await lookupTables(rpc)
+  const [exchange, tables] = await Promise.all([fetchExchange(), lookupTables(rpc)])
 
   const entries = await Promise.all(
     value.map(async (account, i): Promise<[string, WorldviewOnchain] | undefined> => {
       if (!account) return undefined
       const state = worldviewCodec.decode(getBase64Encoder().encode(account.data[0]))
       // Read with the legs on chain, which are what the program checks.
-      const accounts = await worldviewAccounts(configured[i].symbol, state.legs.slice(0, state.legCount), exchange)
+      const accounts = await worldviewAccounts(WORLDVIEWS[i].symbol, state.legs.slice(0, state.legCount), exchange)
       const nav = await viewNav(rpc, exchange, accounts, tables).catch((error: unknown) => {
         console.error(`NAV of ${accounts.symbol} is unavailable:`, error)
         return undefined
@@ -75,12 +73,15 @@ async function getOnchain(): Promise<Record<string, WorldviewOnchain>> {
   return Object.fromEntries(entries.filter((entry) => entry !== undefined))
 }
 
-/** The on-chain state, or an empty record if it cannot be read, so pages still render. */
-export async function loadOnchain(): Promise<Record<string, WorldviewOnchain>> {
+/**
+ * The on-chain state, or undefined if Solana cannot be read right now: callers tell "unavailable"
+ * apart from "not initialized", so a failed read never looks like a worldview that is not live.
+ */
+export async function loadOnchain(): Promise<Record<string, WorldviewOnchain> | undefined> {
   try {
     return await getOnchain()
   } catch (error) {
     console.error("On-chain state is unavailable:", error)
-    return {}
+    return undefined
   }
 }

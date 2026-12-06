@@ -19,8 +19,8 @@ pub const BPS: i64 = 10_000;
 /// Hard ceiling on leverage. The product uses 2x; 3x brings liquidation within a ~30% move.
 pub const MAX_LEVERAGE_BPS: u16 = 30_000;
 pub const MAX_SLIPPAGE_BPS: u16 = 500;
-/// Floor on the slippage limit. Lower than this, fill-or-kill closes would fail in normal markets,
-/// so no config can block redeems.
+/// Floor on the slippage limit, so the admin cannot set a limit that makes fill-or-kill closes
+/// fail in normal markets. (A thin book with a wider spread can still make them fail.)
 pub const MIN_SLIPPAGE_BPS: u16 = 25;
 /// Ceiling on the minimum mint, in USDC atoms ($1,000). Partial redeems below the minimum mint
 /// are refused, so this bounds how much the admin can restrict them.
