@@ -89,7 +89,14 @@ export default async function WorldviewPage({ params }: PageProps<"/[symbol]">) 
 
       <div className="mt-10 grid grid-cols-1 gap-12 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <aside className="lg:sticky lg:top-6 lg:col-start-2 lg:row-start-1 lg:self-start">
-          <TradePanel symbol={worldview.symbol} navPerShare={live?.navPerShare} chain={chain} paused={live?.paused} />
+          <TradePanel
+            symbol={worldview.symbol}
+            navPerShare={live?.navPerShare}
+            chain={chain}
+            paused={live?.paused}
+            depositCap={live?.depositCap}
+            tvl={live?.tvl}
+          />
         </aside>
         <div className="flex flex-col gap-12 lg:col-start-1 lg:row-start-1">
           <section aria-labelledby="performance">

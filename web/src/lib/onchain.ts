@@ -20,6 +20,8 @@ export type WorldviewOnchain = {
   /** Unix seconds of the keeper's last rebalance, if any. */
   lastRebalancedAt: number | undefined
   paused: boolean
+  /** Most equity the worldview takes, in USDC. 0 until it is verified and opened ("opening soon"). */
+  depositCap: number
 }
 
 type Rpc = ReturnType<typeof createSolanaRpc>
@@ -74,6 +76,7 @@ async function getOnchain(): Promise<Record<string, WorldviewOnchain>> {
           navPerShare: nav && (nav.supply > 0 ? nav.equity / nav.supply : 1),
           lastRebalancedAt: state.lastRebalancedAt > 0n ? Number(state.lastRebalancedAt) : undefined,
           paused: state.paused,
+          depositCap: Number(state.depositCap) / ATOMS_PER_USDC,
         },
       ]
     }),

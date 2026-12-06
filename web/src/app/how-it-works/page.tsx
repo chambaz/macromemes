@@ -106,7 +106,10 @@ export default function HowItWorks() {
         <Section title="Risks">
           <ul role="list" className="flex flex-col gap-2">
             <li>A token tracks a view. It does not promise to win, and it can lose most of its value.</li>
-            <li>The program is not audited. It is in demo mode: nothing is on mainnet yet.</li>
+            <li>
+              The program is not audited. It is new, so deposits are capped at {formatUsd(LAUNCH.depositCap)} per token,
+              and its upgrade key is held by the team for now.
+            </li>
             <li>Some markets close outside trading hours. While a leg&apos;s market is closed, mints and redeems wait.</li>
             <li>Some Phoenix markets are thin, which is one reason deposits are capped.</li>
           </ul>

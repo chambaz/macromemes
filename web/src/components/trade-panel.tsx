@@ -28,12 +28,18 @@ export function TradePanel({
   navPerShare,
   chain = "new",
   paused = false,
+  depositCap,
+  tvl,
 }: {
   symbol: string
   navPerShare?: number
   /** The worldview on chain: live, not initialized yet, or unknown (Solana could not be read). */
   chain?: "live" | "new" | "unknown"
   paused?: boolean
+  /** The worldview's deposit cap on chain, in USDC: 0 until it opens. */
+  depositCap?: number
+  /** Its equity now, in USDC, if known. */
+  tvl?: number
 }) {
   const worldview = findWorldview(symbol)
   const { data } = useMarketStats()
@@ -47,6 +53,9 @@ export function TradePanel({
   const { account } = useWallet()
   const live = PROGRAM_LIVE && chain === "live"
   const unavailable = PROGRAM_LIVE && chain === "unknown"
+  const openingSoon = live && depositCap === 0
+  // Room left under the cap, when both are known; the program enforces it either way.
+  const room = live && depositCap !== undefined && tvl !== undefined ? Math.max(0, depositCap - tvl) : undefined
   const { data: holdings, mutate: refreshHoldings } = useHoldings(symbol, live ? account?.address : undefined)
   if (!worldview) return null
 
@@ -63,8 +72,10 @@ export function TradePanel({
   let problem: string | undefined
   if (unavailable) problem = "The worldview cannot be read from Solana right now. Try again in a minute."
   else if ("error" in parsed) problem = parsed.error
+  else if (mode === "mint" && openingSoon) problem = `${worldview.name} is opening soon. Minting starts once it is verified and opened.`
   else if (mode === "mint" && paused) problem = "Minting is paused for this worldview. Redeeming still works."
   else if (mode === "mint" && value < worldview.minMint) problem = `The minimum mint is ${formatUsd(worldview.minMint)}.`
+  else if (mode === "mint" && room !== undefined && value > room) problem = `This worldview has room for ${formatUsd(room)} more under its ${formatUsd(depositCap ?? 0)} cap.`
   else if (mode === "mint" && value > LAUNCH.depositCap) problem = `Deposits are capped at ${formatUsd(LAUNCH.depositCap)} per worldview.`
   // A closed market blocks opening positions. Redeem skips legs with nothing to close, so its
   // simulation decides.

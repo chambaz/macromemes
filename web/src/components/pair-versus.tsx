@@ -22,6 +22,7 @@ export function PairVersus({ pair, histories, funding, onchain }: { pair: Pair }
     daily: histories.daily?.[worldview.symbol],
     hourly: histories.hourly?.[worldview.symbol],
     funding,
+    openingSoon: onchain?.[worldview.symbol]?.depositCap === 0,
   })
   return (
     <section aria-labelledby={`pair-${first.symbol}`} className="rounded-2xl bg-card inset-ring inset-ring-white/5">
@@ -77,12 +78,15 @@ function TokenSide({
   daily,
   hourly,
   funding,
+  openingSoon,
   className,
 }: {
   worldview: Worldview
   daily?: TokenHistory
   hourly?: TokenHistory
   funding?: FundingMap
+  /** Initialized on chain but not open to deposits yet. */
+  openingSoon: boolean
   className?: string
 }) {
   // The last 7 days, as the 7-day figure beside it: every 4th hourly mark (and the latest), which
@@ -95,7 +99,10 @@ function TokenSide({
       className={cn("group flex flex-col gap-6 p-5 transition-colors hover:bg-white/2.5 sm:p-6", className)}
     >
       <div>
-        <OddsBadge funding={fundingPerWeek(worldview.legs, funding)} />
+        <div className="flex flex-wrap items-center gap-2">
+          <OddsBadge funding={fundingPerWeek(worldview.legs, funding)} />
+          {openingSoon && <span className="font-mono text-sm text-muted-foreground sm:text-xs">Opening soon</span>}
+        </div>
         <h3 className={cn("mt-3 font-display text-4xl font-semibold tracking-tight uppercase sm:text-5xl", TONE_TEXT[worldview.tone])}>
           {worldview.name}
         </h3>
