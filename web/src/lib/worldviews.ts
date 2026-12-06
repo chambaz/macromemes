@@ -59,6 +59,8 @@ export type Worldview = {
   /** Ticker in wallets: the symbol, or a shorter one where it exceeds Metaplex's 10 characters. */
   ticker: string
   name: string
+  /** Its emoji, the face of its coin logo in wallets. */
+  emoji: string
   thesis: string
   /** What the token tracks, completing "Tracks …". */
   tracks: string
@@ -103,6 +105,7 @@ export const PAIRS: Pair[] = [
     {
       symbol: "BRRR",
       name: "BRRR",
+      emoji: "🖨️",
       thesis: "They'll keep printing.",
       tracks: "falling real yields and a weaker dollar.",
       legs: [
@@ -115,6 +118,7 @@ export const PAIRS: Pair[] = [
     {
       symbol: "HAWK",
       name: "HAWK",
+      emoji: "🦅",
       thesis: "The Fed defends the dollar.",
       tracks: "rising real yields and a stronger dollar.",
     },
@@ -126,6 +130,7 @@ export const PAIRS: Pair[] = [
     {
       symbol: "STICKY",
       name: "Sticky",
+      emoji: "🍯",
       thesis: "Inflation won't go away.",
       tracks: "rising 5-year breakeven inflation.",
       legs: [
@@ -138,6 +143,7 @@ export const PAIRS: Pair[] = [
     {
       symbol: "TRANSITORY",
       name: "Transitory",
+      emoji: "⏳",
       thesis: "It's transitory.",
       tracks: "falling 5-year breakeven inflation.",
     },
@@ -149,6 +155,7 @@ export const PAIRS: Pair[] = [
     {
       symbol: "BUBBLE",
       name: "Bubble",
+      emoji: "🫧",
       thesis: "The AI build-out keeps going.",
       tracks: "AI build-out stocks beating the rest of the market.",
       legs: [
@@ -162,6 +169,7 @@ export const PAIRS: Pair[] = [
     {
       symbol: "POP",
       name: "Pop",
+      emoji: "💥",
       thesis: "The AI trade unwinds.",
       tracks: "AI build-out stocks falling behind the rest of the market.",
     },
@@ -174,6 +182,7 @@ export const PAIRS: Pair[] = [
       symbol: "DIGITALGOLD",
       ticker: "DIGIGLD",
       name: "Digital Gold",
+      emoji: "🪙",
       thesis: "Bitcoin is the new gold.",
       tracks: "Bitcoin beating gold and silver.",
       legs: [
@@ -185,6 +194,7 @@ export const PAIRS: Pair[] = [
     {
       symbol: "BOOMERROCK",
       name: "Boomer Rock",
+      emoji: "🗿",
       thesis: "Gold has been money for 5,000 years.",
       tracks: "gold and silver beating Bitcoin.",
     },
@@ -196,6 +206,7 @@ export const PAIRS: Pair[] = [
     {
       symbol: "USA",
       name: "USA",
+      emoji: "🇺🇸",
       thesis: "America stays on top.",
       tracks: "US stocks and the dollar beating China and the rest of the world.",
       legs: [
@@ -210,6 +221,7 @@ export const PAIRS: Pair[] = [
       symbol: "SELLAMERICA",
       ticker: "SELLUSA",
       name: "Sell America",
+      emoji: "🌍",
       thesis: "The world moves on from America.",
       tracks: "China and the rest of the world beating US stocks and the dollar.",
     },
@@ -221,6 +233,7 @@ export const PAIRS: Pair[] = [
     {
       symbol: "ALTSEASON",
       name: "Altseason",
+      emoji: "🚀",
       thesis: "The rest of crypto catches up.",
       tracks: "Solana and Ether beating Bitcoin.",
       legs: [
@@ -232,6 +245,7 @@ export const PAIRS: Pair[] = [
     {
       symbol: "BTCMAXI",
       name: "BTC Maxi",
+      emoji: "👑",
       thesis: "There is only Bitcoin.",
       tracks: "Bitcoin beating Solana and Ether.",
     },
