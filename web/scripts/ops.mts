@@ -4,7 +4,7 @@
  *
  *   pnpm ops plan                        what each worldview needs, and what is ready
  *   pnpm ops init <SYMBOL> [--send]      initialize a worldview (the payer must be the upgrade authority)
- *   pnpm ops table <SYMBOL> [--send]     create the worldview's address lookup table
+ *   pnpm ops table [--send]              create the shared address lookup table, or add missing addresses
  *   pnpm ops mint <SYMBOL> <USDC> [--send]
  *   pnpm ops redeem <SYMBOL> <SHARES|all> [--send]
  *   pnpm ops rebalance <SYMBOL> [--send] (signed by the keeper key)
@@ -15,8 +15,8 @@
  * KEEPER_KEYPAIR (default: ../.local/keys/keeper.json), or KEEPER_SECRET (the keypair's JSON, for CI).
  *
  * The payer key becomes the worldview's admin; the keeper key its keeper. Mint and redeem send with a floor of 99%
- * of what their simulation delivered. If a lookup table extend fails, rerun `table`: the new table's
- * rent stays with the old one until it is closed.
+ * of what their simulation delivered. One lookup table serves every worldview; `table` is safe to
+ * rerun and only adds the addresses it is missing.
  */
 import { readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
@@ -78,7 +78,8 @@ const rpc = createSolanaRpc(RPC_URL)
 const send = process.argv.includes("--send")
 const [command, ...args] = process.argv.slice(2).filter((arg) => arg !== "--send")
 
-type Deployment = { lookupTables: Record<string, Address> }
+/** The shared lookup table that every worldview's transactions use. */
+type Deployment = { lookupTable: Address | null }
 const readDeployment = (): Deployment => JSON.parse(readFileSync(DEPLOYMENT, "utf8"))
 
 async function payer(): Promise<KeyPairSigner> {
@@ -109,8 +110,8 @@ async function context(worldview: Worldview) {
   return { exchange, accounts: await worldviewAccounts(worldview.symbol, legs, exchange), initialized: true }
 }
 
-async function lookupTables(symbol: string): Promise<Record<Address, Address[]>> {
-  const table = readDeployment().lookupTables[symbol]
+async function lookupTables(): Promise<Record<Address, Address[]>> {
+  const table = readDeployment().lookupTable
   if (!table) return {}
   const account = await fetchAddressLookupTable(rpc, table)
   return { [table]: [...account.data.addresses] }
@@ -211,7 +212,7 @@ async function plan() {
   const stats = await fetchMarketStats(Object.keys(MARKETS) as MarketSymbol[])
   const marks = new Map(Object.entries(stats).map(([symbol, stat]) => [symbol as MarketSymbol, stat.markPrice]))
   const signer = await payer()
-  const deployment = readDeployment()
+  const { lookupTable } = readDeployment()
   const { value: sol } = await rpc.getBalance(signer.address).send()
   const usdcAccount = await associatedTokenAddress(signer.address, USDC_MINT)
   const usdcBalance = (await exists(usdcAccount))
@@ -219,15 +220,15 @@ async function plan() {
     : "0"
   console.log(`payer ${signer.address}: ${(Number(sol) / 1e9).toFixed(4)} SOL, ${usd(BigInt(usdcBalance))} USDC`)
   console.log(`program ${PROGRAM_ID}: ${(await exists(await programDataAddress())) ? "deployed" : "not deployed"}`)
+  console.log(`lookup table: ${lookupTable ?? "none"}`)
   console.log(`launch: ${LEVERAGE}x, slippage ${LAUNCH.maxSlippage * 100}%, cap $${LAUNCH.depositCap}, min mint $${LAUNCH.minMint}\n`)
 
   for (const worldview of WORLDVIEWS) {
     const legs = programLegs(worldview, exchange)
     const accounts = await worldviewAccounts(worldview.symbol, legs, exchange)
     const [onboarded, initialized] = await Promise.all([exists(accounts.cross), exists(accounts.worldview)])
-    const table = deployment.lookupTables[worldview.symbol]
     console.log(
-      `${worldview.symbol} ${accounts.worldview}: ${onboarded ? "onboarded" : "NOT onboarded"}, ${initialized ? "initialized" : "not initialized"}, ${table ? `table ${table}` : "no lookup table"}`,
+      `${worldview.symbol} ${accounts.worldview}: ${onboarded ? "onboarded" : "NOT onboarded"}, ${initialized ? "initialized" : "not initialized"}`,
     )
     for (const { leg, lotValue, lots } of lotsPerLeg(worldview, exchange, marks, LAUNCH.minMint)) {
       const market = exchangeMarket(exchange, leg.market)
@@ -259,28 +260,42 @@ async function init(worldview: Worldview) {
   await run(`initialize ${worldview.symbol}`, signer, [ix])
 }
 
-async function table(worldview: Worldview) {
-  const { exchange, accounts } = await context(worldview)
+/** Every address any worldview's transactions use, without duplicates: rivals share their markets. */
+async function allTableAddresses(): Promise<Address[]> {
+  const addresses = new Set<Address>()
+  for (const worldview of WORLDVIEWS) {
+    const { exchange, accounts } = await context(worldview)
+    for (const address of lookupTableAddresses(exchange, accounts)) addresses.add(address)
+  }
+  return [...addresses]
+}
+
+/** Creates the shared lookup table, or adds the addresses it is missing. A table holds 256. */
+async function table() {
   const signer = await payer()
-  const addresses = lookupTableAddresses(exchange, accounts)
-  const recentSlot = await rpc.getSlot({ commitment: "finalized" }).send()
-  const [tableAddress] = await findAddressLookupTablePda({ authority: signer.address, recentSlot })
-  console.log(`${worldview.symbol}: lookup table ${tableAddress} with ${addresses.length} addresses`)
-  const create = await getCreateLookupTableInstructionAsync({ authority: signer, payer: signer, recentSlot })
-  const extend = (chunk: Address[]) =>
-    getExtendLookupTableInstruction({ address: tableAddress, authority: signer, payer: signer, addresses: chunk })
+  const wanted = await allTableAddresses()
+  let { lookupTable } = readDeployment()
+  const present = new Set(lookupTable ? (await fetchAddressLookupTable(rpc, lookupTable)).data.addresses : [])
+  const missing = wanted.filter((address) => !present.has(address))
+  if (present.size + missing.length > 256) throw new Error(`The table would hold ${present.size + missing.length} addresses; the limit is 256`)
   // Each transaction stays under the packet limit with up to 20 new addresses.
-  const chunks = Array.from({ length: Math.ceil(addresses.length / 20) }, (_, i) => addresses.slice(i * 20, i * 20 + 20))
+  const chunks = Array.from({ length: Math.ceil(missing.length / 20) }, (_, i) => missing.slice(i * 20, i * 20 + 20))
+  console.log(`lookup table ${lookupTable ?? "(new)"}: ${present.size} addresses, ${missing.length} to add`)
   if (!send) {
-    console.log(`would send 1 create and ${chunks.length} extend transactions`)
+    console.log(`would send ${lookupTable ? 0 : 1} create and ${chunks.length} extend transactions`)
     return
   }
-  await run("create table", signer, [create])
-  for (const [i, chunk] of chunks.entries()) await run(`extend table ${i + 1}/${chunks.length}`, signer, [extend(chunk)])
-  const deployment = readDeployment()
-  deployment.lookupTables[worldview.symbol] = tableAddress
-  writeFileSync(DEPLOYMENT, `${JSON.stringify(deployment, null, 2)}\n`)
-  console.log(`saved to ${DEPLOYMENT}`)
+  if (!lookupTable) {
+    const recentSlot = await rpc.getSlot({ commitment: "finalized" }).send()
+    ;[lookupTable] = await findAddressLookupTablePda({ authority: signer.address, recentSlot })
+    await run("create table", signer, [await getCreateLookupTableInstructionAsync({ authority: signer, payer: signer, recentSlot })])
+    writeFileSync(DEPLOYMENT, `${JSON.stringify({ lookupTable }, null, 2)}\n`)
+    console.log(`saved ${lookupTable} to ${DEPLOYMENT}`)
+  }
+  for (const [i, chunk] of chunks.entries()) {
+    const extend = getExtendLookupTableInstruction({ address: lookupTable, authority: signer, payer: signer, addresses: chunk })
+    await run(`extend table ${i + 1}/${chunks.length}`, signer, [extend])
+  }
 }
 
 async function userAccounts(signer: KeyPairSigner, accounts: WorldviewAccounts) {
@@ -302,7 +317,7 @@ async function mint(worldview: Worldview, usdc: number) {
   const usdcIn = BigInt(Math.round(usdc * ATOMS_PER_USDC))
   const held = await tokenBalance(user.shares)
   const ix = (minShares: bigint) => mintInstruction(exchange, accounts, signer, user.usdc, user.shares, usdcIn, minShares)
-  const { simulatedBalance } = await run(`mint ${usd(usdcIn)} of ${worldview.symbol}`, signer, [user.createShares, ix(1n)], await lookupTables(worldview.symbol), {
+  const { simulatedBalance } = await run(`mint ${usd(usdcIn)} of ${worldview.symbol}`, signer, [user.createShares, ix(1n)], await lookupTables(), {
     watch: user.shares,
     // Send with a floor of 99% of the shares the simulation minted.
     sendInstructions: (balance) => [user.createShares, ix(floor(balance - held))],
@@ -319,7 +334,7 @@ async function redeem(worldview: Worldview, amount: string) {
   if (shares === 0n || shares > balance) throw new Error(`hold ${balance} share atoms; cannot redeem ${shares}`)
   const usdcBefore = await tokenBalance(user.usdc)
   const ix = (minUsdc: bigint) => redeemInstruction(exchange, accounts, signer, user.shares, user.usdc, shares, minUsdc)
-  const { simulatedBalance } = await run(`redeem ${usd(shares)} shares of ${worldview.symbol}`, signer, [ix(1n)], await lookupTables(worldview.symbol), {
+  const { simulatedBalance } = await run(`redeem ${usd(shares)} shares of ${worldview.symbol}`, signer, [ix(1n)], await lookupTables(), {
     watch: user.usdc,
     // Send with a floor of 99% of the USDC the simulation paid.
     sendInstructions: (balance) => [ix(floor(balance - usdcBefore))],
@@ -333,7 +348,7 @@ const callsPhoenix = (logs: readonly string[]) => logs.some((line) => line === `
 async function rebalance(worldview: Worldview) {
   const { exchange, accounts } = await context(worldview)
   const signer = await keeper()
-  await run(`rebalance ${worldview.symbol}`, signer, [rebalanceInstruction(exchange, accounts, signer)], await lookupTables(worldview.symbol))
+  await run(`rebalance ${worldview.symbol}`, signer, [rebalanceInstruction(exchange, accounts, signer)], await lookupTables())
 }
 
 /** Checks every initialized worldview and rebalances those that drifted. Exits 1 if any check fails. */
@@ -345,7 +360,7 @@ async function keeperRun() {
       const { exchange, accounts, initialized } = await context(worldview)
       if (!initialized) continue
       const ix = rebalanceInstruction(exchange, accounts, signer)
-      const { sent } = await run(`rebalance ${worldview.symbol}`, signer, [ix], await lookupTables(worldview.symbol), {
+      const { sent } = await run(`rebalance ${worldview.symbol}`, signer, [ix], await lookupTables(), {
         worthSending: callsPhoenix,
       })
       if (!sent) console.log(`${worldview.symbol}: within band, nothing sent`)
@@ -363,7 +378,7 @@ async function nav(worldview: Worldview) {
   if (!value) throw new Error(`${worldview.symbol} is not initialized`)
   const state = worldviewCodec.decode(getBase64Encoder().encode(value.data[0]))
   console.log(`${worldview.symbol}: paused ${state.paused}, cap ${usd(state.depositCap)}, min mint ${usd(state.minMint)}, ${state.legCount} legs`)
-  const { simulation } = await run(`view_nav ${worldview.symbol}`, await payer(), [viewNavInstruction(exchange, accounts)], await lookupTables(worldview.symbol))
+  const { simulation } = await run(`view_nav ${worldview.symbol}`, await payer(), [viewNavInstruction(exchange, accounts)], await lookupTables())
   const data = simulation.returnData?.data[0]
   if (!data) throw new Error("view_nav returned no data")
   const view = navCodec.decode(getBase64Encoder().encode(data))
@@ -375,7 +390,7 @@ async function nav(worldview: Worldview) {
 const commands: Record<string, () => Promise<unknown>> = {
   plan,
   init: () => init(worldviewArg()),
-  table: () => table(worldviewArg()),
+  table,
   mint: () => mint(worldviewArg(), Number(args[1])),
   redeem: () => redeem(worldviewArg(), args[1] ?? "all"),
   rebalance: () => rebalance(worldviewArg()),
