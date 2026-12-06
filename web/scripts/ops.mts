@@ -359,7 +359,10 @@ async function table() {
     return
   }
   if (!lookupTable) {
-    const recentSlot = await rpc.getSlot({ commitment: "finalized" }).send()
+    // The table's address comes from a recent slot, which must be in the node's SlotHashes. Behind a
+    // load-balanced RPC the newest finalized slot may not have reached the node that runs the
+    // transaction yet; any slot from the last ~512 works, so use one a little older.
+    const recentSlot = (await rpc.getSlot({ commitment: "finalized" }).send()) - 20n
     ;[lookupTable] = await findAddressLookupTablePda({ authority: signer.address, recentSlot })
     await run("create table", signer, [await getCreateLookupTableInstructionAsync({ authority: signer, payer: signer, recentSlot })])
     writeFileSync(DEPLOYMENT, `${JSON.stringify({ lookupTable }, null, 2)}\n`)
