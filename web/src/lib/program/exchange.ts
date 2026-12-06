@@ -64,20 +64,29 @@ export async function fetchExchange(): Promise<Exchange> {
     withdrawQueue: address(exchange.withdrawQueue),
     emberState: await emberStateAddress(),
     emberVault: await emberVaultAddress(),
+    // One malformed entry in Phoenix's catalog is skipped, so it cannot break trades in others.
     markets: new Map(
-      markets.map((market) => [
-        market.symbol,
-        {
-          symbol: market.symbol,
-          assetId: market.assetId,
-          orderbook: address(market.marketPubkey),
-          spline: address(market.splinePubkey),
-          isolatedOnly: market.isolatedOnly,
-          active: market.marketStatus === "active",
-          baseLotsDecimals: market.baseLotsDecimals,
-        },
-      ]),
+      markets.flatMap((market) => {
+        const parsed = parseMarket(market)
+        return parsed ? [[market.symbol, parsed] as const] : []
+      }),
     ),
+  }
+}
+
+function parseMarket(market: Snapshot["markets"][number]): ExchangeMarket | undefined {
+  try {
+    return {
+      symbol: market.symbol,
+      assetId: market.assetId,
+      orderbook: address(market.marketPubkey),
+      spline: address(market.splinePubkey),
+      isolatedOnly: market.isolatedOnly,
+      active: market.marketStatus === "active",
+      baseLotsDecimals: market.baseLotsDecimals,
+    }
+  } catch {
+    return undefined
   }
 }
 

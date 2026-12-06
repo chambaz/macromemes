@@ -9,12 +9,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useWallet } from "@/components/wallet/wallet-provider"
 import { useHoldings, type Holdings } from "@/hooks/use-holdings"
 import { useMarketStats } from "@/hooks/use-market-stats"
-import { atomsToNumber, atomsToText, parseAmount } from "@/lib/amount"
+import { atomsToNumber, atomsToText, exactAmount, parseAmount } from "@/lib/amount"
 import { LAUNCH, quoteMint, quoteRedeem, type Order } from "@/lib/basket"
 import { PROGRAM_LIVE } from "@/lib/config"
 import { formatAmount, formatUsd, shortAddress } from "@/lib/format"
 import { browserRpc } from "@/lib/program/browser-rpc"
-import { prepareMint, prepareRedeem, sendTrade, TradeFailedError, type PreparedTrade } from "@/lib/program/trade"
+import { prepareMint, prepareRedeem, sendTrade, TradeFailedError, WalletRejectedError, type PreparedTrade } from "@/lib/program/trade"
 import { SimulationError } from "@/lib/program/transaction"
 import { findWorldview, MARKETS, type Worldview } from "@/lib/worldviews"
 
@@ -40,6 +40,10 @@ export function TradePanel({
   const [mode, setMode] = useState<Mode>("mint")
   const [amount, setAmount] = useState("100")
   const [demoMessage, setDemoMessage] = useState<string>()
+  // A trade being signed or confirmed, and its receipt. Kept here, outside the order that resets on
+  // edits, and the form is locked while it is in flight, so it can never be hidden or doubled.
+  const [submission, setSubmission] = useState<Submission>()
+  const locked = submission?.inFlight === true
   const { account } = useWallet()
   const live = PROGRAM_LIVE && chain === "live"
   const unavailable = PROGRAM_LIVE && chain === "unknown"
@@ -53,7 +57,8 @@ export function TradePanel({
   const price = live ? navPerShare : 1
   const closed = worldview.legs.filter((leg) => data?.[leg.market]?.active === false)
   const mint = mode === "mint" && atoms !== undefined ? quoteMint(value, worldview.legs, data, price ?? 1) : undefined
-  const redeem = mode === "redeem" && atoms !== undefined ? quoteRedeem(value, worldview.legs, data, price ?? 1) : undefined
+  // A redeem's estimate depends on the share price: none while it is unknown.
+  const redeem = mode === "redeem" && atoms !== undefined && price !== undefined ? quoteRedeem(value, worldview.legs, data, price) : undefined
 
   let problem: string | undefined
   if (unavailable) problem = "The worldview cannot be read from Solana right now. Try again in a minute."
@@ -88,13 +93,18 @@ export function TradePanel({
       <Tabs
         value={mode}
         onValueChange={(next: Mode) => {
+          if (locked) return
           setMode(next)
           setDemoMessage(undefined)
         }}
       >
         <TabsList className="w-full">
-          <TabsTrigger value="mint">Mint</TabsTrigger>
-          <TabsTrigger value="redeem">Redeem</TabsTrigger>
+          <TabsTrigger value="mint" disabled={locked}>
+            Mint
+          </TabsTrigger>
+          <TabsTrigger value="redeem" disabled={locked}>
+            Redeem
+          </TabsTrigger>
         </TabsList>
 
         <div className="mt-4">
@@ -102,12 +112,13 @@ export function TradePanel({
             <label htmlFor="amount" className="text-sm text-muted-foreground">
               {mode === "mint" ? "You pay (USDC)" : `You redeem (${worldview.symbol})`}
             </label>
-            {holdings && <Balance mode={mode} holdings={holdings} symbol={symbol} navPerShare={price} onMax={setAmount} />}
+            {holdings && <Balance mode={mode} holdings={holdings} symbol={symbol} navPerShare={price} onMax={locked ? undefined : setAmount} />}
           </div>
           <Input
             id="amount"
             inputMode="decimal"
             autoComplete="off"
+            disabled={locked}
             value={amount}
             onChange={(event) => {
               setAmount(event.target.value)
@@ -136,6 +147,8 @@ export function TradePanel({
           mode={mode}
           atoms={atoms}
           problem={problem}
+          locked={locked}
+          onSubmission={setSubmission}
           onDone={() => refreshHoldings()}
         />
       ) : (
@@ -152,9 +165,17 @@ export function TradePanel({
           </p>
         </>
       )}
+      {submission && (
+        <p aria-live="polite" className="mt-3 text-sm text-pretty">
+          {submission.receipt}
+        </p>
+      )}
     </div>
   )
 }
+
+/** A submitted trade's receipt; `inFlight` while the wallet signs or the cluster confirms. */
+type Submission = { inFlight: boolean; receipt: React.ReactNode }
 
 function Balance({
   mode,
@@ -167,14 +188,15 @@ function Balance({
   holdings: Holdings
   symbol: string
   navPerShare: number | undefined
-  onMax: (amount: string) => void
+  /** Absent while a trade is in flight. */
+  onMax?: (amount: string) => void
 }) {
   if (mode === "mint") return <span className="font-mono text-sm text-muted-foreground tabular-nums">{formatUsd(holdings.usdc)} USDC</span>
   return (
     <span className="flex items-baseline gap-2 font-mono text-sm text-muted-foreground tabular-nums">
       {formatAmount(holdings.shares)} {symbol}
       {navPerShare !== undefined && ` · ${formatUsd(holdings.shares * navPerShare)}`}
-      {holdings.shares > 0 && (
+      {holdings.shares > 0 && onMax && (
         <button type="button" className="font-sans text-foreground underline underline-offset-4 hover:no-underline" onClick={() => onMax(atomsToText(holdings.sharesAtoms))}>
           Max
         </button>
@@ -187,11 +209,11 @@ function Balance({
 const REVIEW_TTL_MS = 60_000
 
 type Reviewed = { trade: PreparedTrade; at: number }
-type Phase = "idle" | "reviewing" | "signing" | "confirming" | "done"
 
 /**
  * Review, then confirm. Review simulates against mainnet and shows the exact amount and the exact
- * floor; Confirm signs a transaction with that same floor.
+ * floor; Confirm signs a transaction with that same floor. The submission and its receipt live in
+ * the parent, which locks the form while it is in flight.
  */
 function LiveTrade({
   account,
@@ -199,6 +221,8 @@ function LiveTrade({
   mode,
   atoms,
   problem,
+  locked,
+  onSubmission,
   onDone,
 }: {
   account: UiWalletAccount
@@ -206,17 +230,22 @@ function LiveTrade({
   mode: Mode
   atoms: bigint
   problem: string | undefined
+  /** Another trade is in flight (for example, sent before the wallet switched accounts). */
+  locked: boolean
+  onSubmission: (submission: Submission | undefined) => void
   onDone: () => void
 }) {
   const signer = useWalletAccountTransactionSendingSigner(account, "solana:mainnet")
   const [reviewed, setReviewed] = useState<Reviewed>()
-  const [phase, setPhase] = useState<Phase>("idle")
-  const [message, setMessage] = useState<React.ReactNode>()
-  const unit = (amount: bigint) => (mode === "mint" ? `${formatAmount(atomsToNumber(amount))} ${worldview.symbol}` : formatUsd(atomsToNumber(amount)))
+  const [phase, setPhase] = useState<"idle" | "reviewing" | "signing" | "confirming">("idle")
+  const [message, setMessage] = useState<string>()
+  const unit = mode === "mint" ? worldview.symbol : "USDC"
+  const estimate = (amount: bigint) => (mode === "mint" ? `${formatAmount(atomsToNumber(amount))} ${unit}` : formatUsd(atomsToNumber(amount)))
 
   async function review() {
     setPhase("reviewing")
     setMessage(undefined)
+    onSubmission(undefined)
     try {
       const rpc = browserRpc()
       const trade = mode === "mint" ? await prepareMint(rpc, worldview, signer, atoms) : await prepareRedeem(rpc, worldview, signer, atoms)
@@ -233,44 +262,51 @@ function LiveTrade({
     if (Date.now() - current.at > REVIEW_TTL_MS) return review()
     setPhase("signing")
     setMessage(undefined)
+    onSubmission({ inFlight: true, receipt: "Confirm in your wallet." })
     let sent: string | undefined
     try {
       const outcome = await sendTrade(browserRpc(), current.trade, (signature) => {
         sent = signature
         setPhase("confirming")
-        setMessage(<>Submitted. <TxLink signature={signature} /></>)
+        onSubmission({ inFlight: true, receipt: <>Submitted. Waiting for confirmation. <TxLink signature={signature} /></> })
       })
-      setPhase("done")
-      setMessage(
-        outcome.status === "confirmed" ? (
-          <>
-            {mode === "mint" ? `Minted about ${unit(current.trade.out)}.` : `Redeemed for about ${unit(current.trade.out)}.`} <TxLink signature={outcome.signature} />
-          </>
-        ) : (
-          <>
-            Submitted, but its status could not be read yet. Check the transaction before trying again. <TxLink signature={outcome.signature} />
-          </>
-        ),
-      )
+      onSubmission({
+        inFlight: false,
+        receipt:
+          outcome.status === "confirmed" ? (
+            <>
+              {mode === "mint" ? `Minted about ${estimate(current.trade.out)}.` : `Redeemed for about ${estimate(current.trade.out)}.`} <TxLink signature={outcome.signature} />
+            </>
+          ) : (
+            <>
+              Submitted, but its status could not be read yet. Check the transaction before trading again. <TxLink signature={outcome.signature} />
+            </>
+          ),
+      })
       onDone()
     } catch (error) {
-      if (error instanceof TradeFailedError) {
-        setPhase("idle")
-        setReviewed(undefined)
-        setMessage(<>{error.message} <TxLink signature={error.signature} /></>)
+      if (error instanceof WalletRejectedError) {
+        // Nothing was sent: the same review can be confirmed again.
+        onSubmission(undefined)
+        setMessage(error.message)
+      } else if (error instanceof TradeFailedError) {
+        onSubmission({ inFlight: false, receipt: <>{error.message} <TxLink signature={error.signature} /></> })
       } else if (sent) {
-        setPhase("done")
-        setMessage(<>Submitted, but its status could not be read. Check the transaction before trying again. <TxLink signature={sent} /></>)
+        onSubmission({ inFlight: false, receipt: <>Submitted, but its status could not be read. Check the transaction before trading again. <TxLink signature={sent} /></> })
       } else {
-        // The wallet never sent it (for example, the user declined).
-        setPhase("idle")
-        setMessage(error instanceof Error ? error.message : String(error))
+        // The wallet may have sent it (SubmissionUnknownError), or building it failed.
+        onSubmission({ inFlight: false, receipt: error instanceof Error ? error.message : String(error) })
       }
+      if (!(error instanceof WalletRejectedError)) onDone()
+    } finally {
+      setPhase("idle")
+      // Anything but a decline needs a fresh review before another trade.
+      setReviewed((previous) => (previous === current ? undefined : previous))
     }
   }
 
   const verb = mode === "mint" ? "mint" : "redeem"
-  const busy = phase === "reviewing" || phase === "signing" || phase === "confirming"
+  const busy = phase !== "idle"
   const label =
     phase === "reviewing"
       ? "Checking against mainnet…"
@@ -287,27 +323,22 @@ function LiveTrade({
         <dl className="mt-4 divide-y divide-border rounded-lg bg-white/2.5 px-3 text-sm">
           <div className="flex justify-between gap-4 py-2">
             <dt className="font-medium">You get about</dt>
-            <dd className="font-mono font-medium tabular-nums">{unit(reviewed.trade.out)}</dd>
+            <dd className="font-mono font-medium tabular-nums">{estimate(reviewed.trade.out)}</dd>
           </div>
           <div className="flex justify-between gap-4 py-2">
             <dt className="text-muted-foreground">Or at least (signed)</dt>
-            <dd className="font-mono tabular-nums">{unit(reviewed.trade.minOut)}</dd>
+            <dd className="font-mono tabular-nums">{exactAmount(reviewed.trade.minOut, unit)}</dd>
           </div>
         </dl>
       )}
-      <Button
-        size="lg"
-        className="mt-5 h-11 w-full text-base"
-        disabled={problem !== undefined || busy || phase === "done"}
-        onClick={() => (reviewed ? confirm(reviewed) : review())}
-      >
+      <Button size="lg" className="mt-5 h-11 w-full text-base" disabled={problem !== undefined || busy || (locked && phase === "idle")} onClick={() => (reviewed ? confirm(reviewed) : review())}>
         {label}
       </Button>
       <p aria-live="polite" className="mt-3 text-sm text-pretty text-muted-foreground">
         {message ??
           problem ??
           (reviewed
-            ? `Checked against mainnet just now. The transaction refuses less than the minimum above.`
+            ? "Checked against mainnet just now. The transaction refuses less than the minimum above."
             : `Review checks the trade against mainnet before you sign. Orders fail rather than fill more than ${LAUNCH.maxSlippage * 100}% from the mark.`)}
       </p>
     </>

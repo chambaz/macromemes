@@ -47,9 +47,10 @@ export function PairVersus({ pair, histories, funding, onchain }: { pair: Pair }
 
 /** How the money in a pair splits between its two sides: a live poll on the question. */
 function MoneySplit({ first, second, onchain }: { first: Worldview; second: Worldview; onchain: Data["onchain"] }) {
-  const a = onchain?.[first.symbol]?.tvl ?? 0
-  const b = onchain?.[second.symbol]?.tvl ?? 0
-  if (a + b <= 0) return null
+  const a = onchain?.[first.symbol]?.tvl
+  const b = onchain?.[second.symbol]?.tvl
+  // An unknown TVL is not zero: show the split only when both sides are known.
+  if (a === undefined || b === undefined || a + b <= 0) return null
   const share = a / (a + b)
   return (
     <div className="border-b border-border px-5 py-3 sm:px-6">

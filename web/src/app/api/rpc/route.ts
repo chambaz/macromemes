@@ -26,8 +26,8 @@ const MAX_BODY_BYTES = 8_192
 const allowed = createRateLimit(120, 60_000)
 
 export async function POST(request: Request) {
-  // Railway's proxy puts the client's address first in x-forwarded-for.
-  const client = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown"
+  // Railway's edge sets X-Real-IP to the visitor's address and overwrites any copy the caller sends.
+  const client = request.headers.get("x-real-ip")?.trim() || "unknown"
   if (!allowed(client)) return Response.json({ error: "Too many requests" }, { status: 429, headers: { "retry-after": "60" } })
   const body = await request.text()
   if (body.length > MAX_BODY_BYTES) return Response.json({ error: "Request too large" }, { status: 413 })

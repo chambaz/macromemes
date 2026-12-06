@@ -214,6 +214,10 @@ async function init(worldview: Worldview) {
   if (exchange.collateralMint !== PHOENIX_COLLATERAL_MINT) {
     throw new Error(`Phoenix reports collateral mint ${exchange.collateralMint}, not ${PHOENIX_COLLATERAL_MINT}: stopping`)
   }
+  // Initialize stores the legs for good: check each against its market on chain before signing.
+  const identity = await marketIdentityProblems(worldview, accounts.legs)
+  if (identity.length > 0) throw new Error(`${worldview.symbol} legs do not match their markets on chain:\n  ${identity.join("\n  ")}`)
+  console.log(`${worldview.symbol}: ${accounts.legs.length} legs match their markets on chain`)
   const signer = await payer()
   const ix = await initializeInstruction(exchange, signer, accounts, {
     keeper: (await keeper()).address,

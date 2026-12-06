@@ -158,3 +158,17 @@ export const navCodec = getStructCodec([
     ),
   ],
 ])
+
+const WORLDVIEW_DISCRIMINATOR = "WRLDVIEW"
+const WORLDVIEW_VERSION = 3
+
+/**
+ * A worldview account's state, or undefined if the account is not an initialized worldview: not
+ * owned by the program, the wrong size, or without the discriminator and version (`state.rs`).
+ * A funded but uninitialized PDA is therefore "not initialized", not an error.
+ */
+export function decodeWorldview(account: { owner: Address; data: ReadonlyUint8Array }, programId: Address) {
+  if (account.owner !== programId || account.data.length < worldviewCodec.fixedSize) return undefined
+  if (new TextDecoder().decode(account.data.slice(0, 8)) !== WORLDVIEW_DISCRIMINATOR || account.data[8] !== WORLDVIEW_VERSION) return undefined
+  return worldviewCodec.decode(account.data)
+}

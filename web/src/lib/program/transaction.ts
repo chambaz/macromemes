@@ -17,7 +17,7 @@ import {
   type TransactionSigner,
 } from "@solana/kit"
 import { worldviewAddress } from "@/lib/program/addresses"
-import { worldviewCodec } from "@/lib/program/codecs"
+import { decodeWorldview } from "@/lib/program/codecs"
 import { PROGRAM_ID } from "@/lib/program/constants"
 import deployment from "@/lib/program/deployment.json"
 import type { Exchange } from "@/lib/program/exchange"
@@ -40,8 +40,8 @@ export const floor = (amount: bigint) => (amount * 9_900n) / 10_000n
  */
 export async function liveAccounts(rpc: Rpc<SolanaRpcApiMainnet>, worldview: Worldview, exchange: Exchange) {
   const { value } = await rpc.getAccountInfo(await worldviewAddress(worldview.symbol), { encoding: "base64" }).send()
-  if (!value) return { accounts: await worldviewAccounts(worldview.symbol, programLegs(worldview, exchange), exchange), initialized: false }
-  const state = worldviewCodec.decode(getBase64Encoder().encode(value.data[0]))
+  const state = value ? decodeWorldview({ owner: value.owner, data: getBase64Encoder().encode(value.data[0]) }, PROGRAM_ID) : undefined
+  if (!state) return { accounts: await worldviewAccounts(worldview.symbol, programLegs(worldview, exchange), exchange), initialized: false }
   const accounts = await worldviewAccounts(worldview.symbol, state.legs.slice(0, state.legCount), exchange)
   return { accounts, initialized: true, state }
 }

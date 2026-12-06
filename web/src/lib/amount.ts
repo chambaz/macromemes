@@ -28,5 +28,8 @@ export function atomsToText(atoms: bigint): string {
   return fraction ? `${whole}.${fraction}` : `${whole}`
 }
 
+/** An exact amount with its unit, for promises such as a signed minimum: no rounding. */
+export const exactAmount = (atoms: bigint, unit: string) => `${atomsToText(atoms)} ${unit}`
+
 /** Atoms back to whole units, for comparisons and display. */
 export const atomsToNumber = (atoms: bigint) => Number(atoms) / 10 ** DECIMALS

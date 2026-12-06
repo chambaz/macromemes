@@ -79,8 +79,6 @@ pub fn mark_move_pnl(base_lots: i64, mark_before: u64, mark_after: u64, tick_siz
     i64::try_from(pnl).map_err(|_| MacroMemesError::MathOverflow)
 }
 
-/// Shares for a mint. `equity_before_post` is the pre-mint equity revalued at the post-trade
-/// marks, so the minter's own trades never revalue other holders.
 /// The first minter's shares: all the first mint's shares but the `DEAD_SHARES` locked for good.
 /// A first mint must leave the minter something.
 pub fn first_minter_shares(shares: u64) -> Result<u64> {
@@ -90,6 +88,8 @@ pub fn first_minter_shares(shares: u64) -> Result<u64> {
         .ok_or(MacroMemesError::MintTooSmall)
 }
 
+/// Shares for a mint. `equity_before_post` is the pre-mint equity revalued at the post-trade
+/// marks, so the minter's own trades never revalue other holders.
 pub fn shares_to_mint(supply: u64, equity_before_post: i64, equity_after: i64) -> Result<u64> {
     let added = i128::from(equity_after) - i128::from(equity_before_post);
     if added <= 0 {

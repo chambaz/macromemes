@@ -1,8 +1,8 @@
 import { address, createNoopSigner, createSolanaRpc, getBase64Encoder, mainnet } from "@solana/kit"
 import { cacheLife } from "next/cache"
 import { worldviewAddress } from "@/lib/program/addresses"
-import { navCodec, worldviewCodec } from "@/lib/program/codecs"
-import { ATOMS_PER_USDC } from "@/lib/program/constants"
+import { decodeWorldview, navCodec } from "@/lib/program/codecs"
+import { ATOMS_PER_USDC, PROGRAM_ID } from "@/lib/program/constants"
 import { fetchExchange, type Exchange } from "@/lib/program/exchange"
 import { viewNavInstruction, worldviewAccounts, type WorldviewAccounts } from "@/lib/program/instructions"
 import { buildMessage, lookupTables, simulate } from "@/lib/program/transaction"
@@ -34,10 +34,11 @@ async function viewNav(rpc: Rpc, exchange: Exchange, accounts: WorldviewAccounts
 }
 
 /**
- * Every initialized worldview's TVL, share price, pause flag and last rebalance, refreshed every two
- * minutes. Worldviews that are not initialized are left out. Worldviews are found by their symbols
- * and read with their stored legs, so no market lookup can hide one; one NAV read failing leaves
- * only that worldview's TVL and share price unknown.
+ * Every initialized worldview's pause flag and last rebalance, with its TVL and share price when
+ * they can be read; refreshed every two minutes. Worldviews that are not initialized are left out.
+ * Each worldview stands alone: its state needs only its own account, so a failed NAV read, Phoenix
+ * snapshot or lookup table leaves just its TVL and share price unknown, and a bad account affects
+ * only itself.
  */
 async function getOnchain(): Promise<Record<string, WorldviewOnchain>> {
   "use cache"
@@ -46,21 +47,28 @@ async function getOnchain(): Promise<Record<string, WorldviewOnchain>> {
   const rpc = createSolanaRpc(mainnet(process.env.RPC_URL || "https://api.mainnet-beta.solana.com"))
   const addresses = await Promise.all(WORLDVIEWS.map((worldview) => worldviewAddress(worldview.symbol)))
   const { value } = await rpc.getMultipleAccounts(addresses, { encoding: "base64" }).send()
-  if (value.every((account) => !account)) return {}
-  const [exchange, tables] = await Promise.all([fetchExchange(), lookupTables(rpc)])
+  const states = value.map((account) =>
+    account ? decodeWorldview({ owner: account.owner, data: getBase64Encoder().encode(account.data[0]) }, PROGRAM_ID) : undefined,
+  )
+  if (states.every((state) => !state)) return {}
+  // Only the NAV reads need these; if either fails, every worldview still reports its state.
+  const [exchange, tables] = await Promise.all([fetchExchange().catch(() => undefined), lookupTables(rpc).catch(() => undefined)])
 
   const entries = await Promise.all(
-    value.map(async (account, i): Promise<[string, WorldviewOnchain] | undefined> => {
-      if (!account) return undefined
-      const state = worldviewCodec.decode(getBase64Encoder().encode(account.data[0]))
-      // Read with the legs on chain, which are what the program checks.
-      const accounts = await worldviewAccounts(WORLDVIEWS[i].symbol, state.legs.slice(0, state.legCount), exchange)
-      const nav = await viewNav(rpc, exchange, accounts, tables).catch((error: unknown) => {
-        console.error(`NAV of ${accounts.symbol} is unavailable:`, error)
-        return undefined
-      })
+    states.map(async (state, i): Promise<[string, WorldviewOnchain] | undefined> => {
+      if (!state) return undefined
+      const { symbol } = WORLDVIEWS[i]
+      const nav =
+        exchange && tables
+          ? await worldviewAccounts(symbol, state.legs.slice(0, state.legCount), exchange)
+              .then((accounts) => viewNav(rpc, exchange, accounts, tables))
+              .catch((error: unknown) => {
+                console.error(`NAV of ${symbol} is unavailable:`, error)
+                return undefined
+              })
+          : undefined
       return [
-        accounts.symbol,
+        symbol,
         {
           tvl: nav?.equity,
           navPerShare: nav && (nav.supply > 0 ? nav.equity / nav.supply : 1),

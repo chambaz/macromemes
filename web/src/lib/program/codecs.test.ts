@@ -1,6 +1,14 @@
 import { getAddressDecoder, none, some } from "@solana/kit"
 import { describe, expect, it } from "vitest"
-import { createMetadataParamsCodec, initializeParamsCodec, mintParamsCodec, redeemParamsCodec, updateConfigParamsCodec } from "./codecs"
+import {
+  createMetadataParamsCodec,
+  decodeWorldview,
+  initializeParamsCodec,
+  mintParamsCodec,
+  redeemParamsCodec,
+  updateConfigParamsCodec,
+  worldviewCodec,
+} from "./codecs"
 
 // The same vectors are asserted against the Rust structs in programs/macromemes/tests/golden.rs.
 const GOLDEN = {
@@ -60,5 +68,44 @@ describe("program codecs match the Rust structs", () => {
     expect(hex(createMetadataParamsCodec.encode({ name: "HAWK", symbol: "HAWK", uri: "https://x.io/HAWK.json" }))).toBe(
       GOLDEN.createMetadata,
     )
+  })
+})
+
+describe("decodeWorldview", () => {
+  const program = filled(9)
+  const leg = { assetId: 0, orderbook: filled(0), spline: filled(0), weightBps: 0, subaccount: 0 }
+  const state = worldviewCodec.encode({
+    discriminator: new TextEncoder().encode("WRLDVIEW"),
+    version: 3,
+    bump: 255,
+    mintBump: 254,
+    paused: false,
+    symbolLen: 4,
+    symbol: new Uint8Array(16),
+    admin: filled(1),
+    keeper: filled(2),
+    shareMint: filled(3),
+    vaultUsdc: filled(4),
+    vaultCollateral: filled(5),
+    leverageBps: 20_000,
+    maxSlippageBps: 100,
+    depositCap: 0n,
+    minMint: 40_000_000n,
+    lastRebalancedAt: 0n,
+    legCount: 0,
+    legs: Array(6).fill(leg),
+    reserved: new Uint8Array(64),
+  })
+
+  it("reads an initialized worldview owned by the program", () => {
+    expect(decodeWorldview({ owner: program, data: state }, program)?.minMint).toBe(40_000_000n)
+  })
+
+  it("treats anything else at the address as not initialized", () => {
+    expect(decodeWorldview({ owner: filled(8), data: state }, program)).toBeUndefined() // another owner
+    expect(decodeWorldview({ owner: program, data: new Uint8Array(0) }, program)).toBeUndefined() // funded, no data
+    const wrongVersion = Uint8Array.from(state)
+    wrongVersion[8] = 2
+    expect(decodeWorldview({ owner: program, data: wrongVersion }, program)).toBeUndefined()
   })
 })

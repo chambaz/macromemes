@@ -81,24 +81,52 @@ export class TradeFailedError extends Error {
   }
 }
 
+/** The user declined in their wallet: nothing was sent. */
+export class WalletRejectedError extends Error {
+  constructor() {
+    super("You declined in your wallet. Nothing was sent.")
+  }
+}
+
+/** The wallet failed without a signature: the transaction may or may not have been sent. */
+export class SubmissionUnknownError extends Error {
+  constructor() {
+    super("Your wallet did not confirm whether it sent the transaction. Check its activity before trading again.")
+  }
+}
+
+/** True for an explicit decline (EIP-1193 code 4001, or a "rejected" message), anywhere in the cause chain. */
+export function isWalletRejection(error: unknown): boolean {
+  const seen = new Set<unknown>()
+  for (let current = error as { code?: unknown; message?: unknown; cause?: unknown; context?: { cause?: unknown } } | undefined; current && !seen.has(current); ) {
+    seen.add(current)
+    if (current.code === 4001 || /user rejected|rejected the request|user declined|user cancel/i.test(String(current.message ?? ""))) return true
+    current = (current.cause ?? current.context?.cause) as typeof current
+  }
+  return false
+}
+
 const CONFIRM_TIMEOUT_MS = 90_000
 const POLL_MS = 1_500
+const REQUEST_TIMEOUT_MS = 5_000
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const settled = (status: { confirmationStatus: string | null } | null) =>
+  status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized"
 
 /**
- * Waits for a sent transaction. A failed status read is retried rather than reported, so a
- * transient RPC error never looks like a failed (and retryable) trade.
+ * Waits for a sent transaction. Success and failure count at the same commitment (confirmed); a
+ * failed or slow status read is retried rather than reported, so a transient RPC error never looks
+ * like a failed (and retryable) trade.
  */
 export async function watchSignature(rpc: Rpc<SolanaRpcApiMainnet>, signature: string): Promise<TradeOutcome> {
   const deadline = Date.now() + CONFIRM_TIMEOUT_MS
   while (Date.now() < deadline) {
     try {
-      const { value } = await rpc.getSignatureStatuses([signature as Signature]).send()
+      const abortSignal = AbortSignal.timeout(Math.max(1, Math.min(REQUEST_TIMEOUT_MS, deadline - Date.now())))
+      const { value } = await rpc.getSignatureStatuses([signature as Signature]).send({ abortSignal })
       const status = value[0]
-      if (status?.err) throw new TradeFailedError(signature)
-      if (status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized") {
-        return { signature, status: "confirmed" }
-      }
+      if (settled(status) && status?.err) throw new TradeFailedError(signature)
+      if (settled(status)) return { signature, status: "confirmed" }
     } catch (error) {
       if (error instanceof TradeFailedError) throw error
     }
@@ -107,13 +135,24 @@ export async function watchSignature(rpc: Rpc<SolanaRpcApiMainnet>, signature: s
   return { signature, status: "unknown" }
 }
 
-/** Signs and sends with the user's wallet. `onSent` gets the signature as soon as the wallet sends. */
+/**
+ * Signs and sends with the user's wallet. `onSent` gets the signature as soon as the wallet sends.
+ * Throws WalletRejectedError if the user declined, SubmissionUnknownError if the wallet failed
+ * without saying whether it sent.
+ */
 export async function sendTrade(
   rpc: Rpc<SolanaRpcApiMainnet>,
   trade: PreparedTrade,
   onSent: (signature: string) => void,
 ): Promise<TradeOutcome> {
-  const signature = getBase58Decoder().decode(await signAndSendTransactionMessageWithSigners(await trade.message()))
+  const message = await trade.message()
+  let signatureBytes
+  try {
+    signatureBytes = await signAndSendTransactionMessageWithSigners(message)
+  } catch (error) {
+    throw isWalletRejection(error) ? new WalletRejectedError() : new SubmissionUnknownError()
+  }
+  const signature = getBase58Decoder().decode(signatureBytes)
   onSent(signature)
   return watchSignature(rpc, signature)
 }

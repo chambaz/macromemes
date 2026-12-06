@@ -27,11 +27,17 @@ case "${1:-build}" in
     dumped=$(mktemp)
     trap 'rm -f "$dumped"' EXIT
     solana program dump "$PROGRAM_ID" "$dumped" --url "${RPC_URL:-mainnet-beta}" >/dev/null
-    # The program account can be longer than the binary (zero padding after an extend).
+    # The program account can be longer than the binary, after an extend; anything past the
+    # binary must then be zero padding.
     expected=$(cut -d' ' -f1 "$RECORD")
-    actual=$(head -c "$(stat -c %s "$SO")" "$dumped" | sha256sum | cut -d' ' -f1)
+    size=$(stat -c %s "$SO")
+    actual=$(head -c "$size" "$dumped" | sha256sum | cut -d' ' -f1)
     if [[ $actual != "$expected" ]]; then
       echo "MISMATCH: on chain $actual, released $expected" >&2
+      exit 1
+    fi
+    if tail -c +"$((size + 1))" "$dumped" | tr -d '\0' | grep -q .; then
+      echo "MISMATCH: non-zero bytes after the released binary" >&2
       exit 1
     fi
     echo "On-chain program matches the release: $expected"
