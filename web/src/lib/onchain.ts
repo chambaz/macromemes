@@ -1,89 +1,78 @@
-import {
-  address,
-  appendTransactionMessageInstructions,
-  compileTransaction,
-  createSolanaRpc,
-  createTransactionMessage,
-  getBase64EncodedWireTransaction,
-  getBase64Encoder,
-  pipe,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
-} from "@solana/kit"
+import { address, createNoopSigner, createSolanaRpc, getBase64Encoder, mainnet } from "@solana/kit"
 import { cacheLife } from "next/cache"
 import { navCodec, worldviewCodec } from "@/lib/program/codecs"
 import { ATOMS_PER_USDC } from "@/lib/program/constants"
 import { fetchExchange, type Exchange } from "@/lib/program/exchange"
-import { viewNavInstruction, worldviewAccounts } from "@/lib/program/instructions"
+import { viewNavInstruction, worldviewAccounts, type WorldviewAccounts } from "@/lib/program/instructions"
 import { programLegs } from "@/lib/program/legs"
+import { buildMessage, lookupTables, simulate } from "@/lib/program/transaction"
 import { WORLDVIEWS } from "@/lib/worldviews"
 
-/** A funded account Phoenix's SDK uses as the fee payer for read-only simulations. */
-const SIMULATION_FEE_PAYER = address("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM")
+/** A funded account Phoenix's SDK uses as the fee payer for read-only simulations. It never signs. */
+const SIMULATION_FEE_PAYER = createNoopSigner(address("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"))
 
-/** What a worldview holds on chain. Amounts are in USDC. */
+/** What an initialized worldview holds on chain. Amounts are in USDC. */
 export type WorldviewOnchain = {
-  tvl: number
-  /** USDC a share is worth; 1 before the first mint. */
-  navPerShare: number
+  /** Undefined if its NAV could not be read just now. */
+  tvl: number | undefined
+  /** USDC a share is worth; 1 before the first mint; undefined if its NAV could not be read. */
+  navPerShare: number | undefined
   /** Unix seconds of the keeper's last rebalance, if any. */
   lastRebalancedAt: number | undefined
   paused: boolean
 }
 
+type Rpc = ReturnType<typeof createSolanaRpc>
+
 /** Simulates `view_nav` and returns its equity and share supply, in USDC and shares. */
-async function viewNav(rpc: ReturnType<typeof createSolanaRpc>, exchange: Exchange, accounts: Awaited<ReturnType<typeof worldviewAccounts>>) {
-  const { value: blockhash } = await rpc.getLatestBlockhash().send()
-  const transaction = compileTransaction(
-    pipe(
-      createTransactionMessage({ version: 0 }),
-      (m) => setTransactionMessageFeePayer(SIMULATION_FEE_PAYER, m),
-      (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
-      (m) => appendTransactionMessageInstructions([viewNavInstruction(exchange, accounts)], m),
-    ),
-  )
-  const { value } = await rpc
-    .simulateTransaction(getBase64EncodedWireTransaction(transaction), {
-      encoding: "base64",
-      sigVerify: false,
-      replaceRecentBlockhash: true,
-    })
-    .send()
-  const data = value.returnData?.data[0]
-  if (value.err || !data) throw new Error(`view_nav ${accounts.symbol} failed in simulation`)
+async function viewNav(rpc: Rpc, exchange: Exchange, accounts: WorldviewAccounts, tables: Awaited<ReturnType<typeof lookupTables>>) {
+  const message = await buildMessage(rpc, SIMULATION_FEE_PAYER, [viewNavInstruction(exchange, accounts)], tables)
+  const data = (await simulate(rpc, message)).returnData?.data[0]
+  if (!data) throw new Error(`view_nav ${accounts.symbol} returned no data`)
   const view = navCodec.decode(getBase64Encoder().encode(data))
   return { equity: Number(view.equity) / ATOMS_PER_USDC, supply: Number(view.supply) / ATOMS_PER_USDC }
 }
 
 /**
- * Every initialized worldview's TVL, share price and last rebalance, refreshed every
- * two minutes. Worldviews that are not initialized are left out.
+ * Every initialized worldview's TVL, share price, pause flag and last rebalance, refreshed every two
+ * minutes. Worldviews that are not initialized are left out. One NAV read failing leaves only that
+ * worldview's TVL and share price unknown.
  */
 async function getOnchain(): Promise<Record<string, WorldviewOnchain>> {
   "use cache"
   cacheLife({ stale: 60, revalidate: 120, expire: 3600 })
-  const rpc = createSolanaRpc(process.env.RPC_URL ?? "https://api.mainnet-beta.solana.com")
+  // `||`: an unset variable can arrive as an empty string.
+  const rpc = createSolanaRpc(mainnet(process.env.RPC_URL || "https://api.mainnet-beta.solana.com"))
   const exchange = await fetchExchange()
-  const all = await Promise.all(
-    WORLDVIEWS.map(async (worldview) => worldviewAccounts(worldview.symbol, programLegs(worldview, exchange), exchange)),
+  const configured = await Promise.all(
+    WORLDVIEWS.map((worldview) => worldviewAccounts(worldview.symbol, programLegs(worldview, exchange), exchange)),
   )
-  const { value } = await rpc.getMultipleAccounts(all.map((accounts) => accounts.worldview), { encoding: "base64" }).send()
+  const { value } = await rpc.getMultipleAccounts(configured.map((accounts) => accounts.worldview), { encoding: "base64" }).send()
+  if (value.every((account) => !account)) return {}
+  const tables = await lookupTables(rpc)
 
-  const result: Record<string, WorldviewOnchain> = {}
-  for (const [i, account] of value.entries()) {
-    if (!account) continue
-    const state = worldviewCodec.decode(getBase64Encoder().encode(account.data[0]))
-    // Trade with the legs on chain, which are what the program checks.
-    const accounts = await worldviewAccounts(all[i].symbol, state.legs.slice(0, state.legCount), exchange)
-    const nav = await viewNav(rpc, exchange, accounts)
-    result[accounts.symbol] = {
-      tvl: nav.equity,
-      navPerShare: nav.supply > 0 ? nav.equity / nav.supply : 1,
-      lastRebalancedAt: state.lastRebalancedAt > 0n ? Number(state.lastRebalancedAt) : undefined,
-      paused: state.paused,
-    }
-  }
-  return result
+  const entries = await Promise.all(
+    value.map(async (account, i): Promise<[string, WorldviewOnchain] | undefined> => {
+      if (!account) return undefined
+      const state = worldviewCodec.decode(getBase64Encoder().encode(account.data[0]))
+      // Read with the legs on chain, which are what the program checks.
+      const accounts = await worldviewAccounts(configured[i].symbol, state.legs.slice(0, state.legCount), exchange)
+      const nav = await viewNav(rpc, exchange, accounts, tables).catch((error: unknown) => {
+        console.error(`NAV of ${accounts.symbol} is unavailable:`, error)
+        return undefined
+      })
+      return [
+        accounts.symbol,
+        {
+          tvl: nav?.equity,
+          navPerShare: nav && (nav.supply > 0 ? nav.equity / nav.supply : 1),
+          lastRebalancedAt: state.lastRebalancedAt > 0n ? Number(state.lastRebalancedAt) : undefined,
+          paused: state.paused,
+        },
+      ]
+    }),
+  )
+  return Object.fromEntries(entries.filter((entry) => entry !== undefined))
 }
 
 /** The on-chain state, or an empty record if it cannot be read, so pages still render. */

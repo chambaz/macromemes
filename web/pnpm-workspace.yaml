@@ -1,3 +1,5 @@
 allowBuilds:
   sharp: false
   unrs-resolver: false
+  # tsx uses the prebuilt @esbuild/<platform> package; the install script only re-checks it.
+  esbuild: false
