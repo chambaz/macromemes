@@ -172,7 +172,7 @@ export const PAIRS: Pair[] = [
     60,
     {
       symbol: "DIGITALGOLD",
-      ticker: "DGOLD",
+      ticker: "DIGIGLD",
       name: "Digital Gold",
       thesis: "Bitcoin is the new gold.",
       tracks: "Bitcoin beating gold and silver.",
