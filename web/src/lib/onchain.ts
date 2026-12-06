@@ -2,7 +2,7 @@ import { address, createNoopSigner, createSolanaRpc, getBase64Encoder, mainnet }
 import { cacheLife } from "next/cache"
 import { worldviewAddress } from "@/lib/program/addresses"
 import { decodeWorldview, navCodec } from "@/lib/program/codecs"
-import { ATOMS_PER_USDC, PROGRAM_ID } from "@/lib/program/constants"
+import { ATOMS_PER_USDC, DEAD_SHARES, PROGRAM_ID } from "@/lib/program/constants"
 import { fetchExchange, type Exchange } from "@/lib/program/exchange"
 import { viewNavInstruction, worldviewAccounts, type WorldviewAccounts } from "@/lib/program/instructions"
 import { buildMessage, lookupTables, simulate } from "@/lib/program/transaction"
@@ -15,6 +15,8 @@ const SIMULATION_FEE_PAYER = createNoopSigner(address("9WzDXwBbmkg8ZTbNMqUxvQRAy
 export type WorldviewOnchain = {
   /** Undefined if its NAV could not be read just now. */
   tvl: number | undefined
+  /** The part of its TVL that holders own: all of it but the dead shares locked by the first mint. */
+  heldValue: number | undefined
   /** USDC a share is worth; 1 before the first mint; undefined if its NAV could not be read. */
   navPerShare: number | undefined
   /** Unix seconds of the keeper's last rebalance, if any. */
@@ -25,6 +27,9 @@ export type WorldviewOnchain = {
 }
 
 type Rpc = ReturnType<typeof createSolanaRpc>
+
+/** The dead shares, in shares (they have USDC's 6 decimals). */
+const DEAD_SHARE_COUNT = Number(DEAD_SHARES) / ATOMS_PER_USDC
 
 /** Simulates `view_nav` and returns its equity and share supply, in USDC and shares. */
 async function viewNav(rpc: Rpc, exchange: Exchange, accounts: WorldviewAccounts, tables: Awaited<ReturnType<typeof lookupTables>>) {
@@ -73,6 +78,7 @@ async function getOnchain(): Promise<Record<string, WorldviewOnchain>> {
         symbol,
         {
           tvl: nav?.equity,
+          heldValue: nav && (nav.supply > 0 ? (nav.equity * Math.max(0, nav.supply - DEAD_SHARE_COUNT)) / nav.supply : 0),
           navPerShare: nav && (nav.supply > 0 ? nav.equity / nav.supply : 1),
           lastRebalancedAt: state.lastRebalancedAt > 0n ? Number(state.lastRebalancedAt) : undefined,
           paused: state.paused,

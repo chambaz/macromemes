@@ -47,11 +47,12 @@ export function PairVersus({ pair, histories, funding, onchain }: { pair: Pair }
   )
 }
 
-/** How the money in a pair splits between its two sides: a live poll on the question. */
+/** How holders' money in a pair splits between its two sides: a live poll on the question. */
 function MoneySplit({ first, second, onchain }: { first: Worldview; second: Worldview; onchain: Data["onchain"] }) {
-  const a = onchain?.[first.symbol]?.tvl
-  const b = onchain?.[second.symbol]?.tvl
-  // An unknown TVL is not zero: show the split only when both sides are known.
+  // Holders' money only: the dead shares locked by each first mint are no one's vote.
+  const a = onchain?.[first.symbol]?.heldValue
+  const b = onchain?.[second.symbol]?.heldValue
+  // An unknown value is not zero: show the split only when both sides are known.
   if (a === undefined || b === undefined || a + b <= 0) return null
   const share = a / (a + b)
   return (
