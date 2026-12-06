@@ -432,6 +432,12 @@ async function keeperRun() {
     try {
       const { exchange, accounts, initialized } = await context(worldview)
       if (!initialized) continue
+      // Before its first mint a worldview holds nothing, and rebalance rightly refuses it.
+      const { value: supply } = await rpc.getTokenSupply(accounts.shareMint).send()
+      if (supply.amount === "0") {
+        console.log(`${worldview.symbol}: no shares yet, skipped`)
+        continue
+      }
       const ix = rebalanceInstruction(exchange, accounts, signer)
       const { sent } = await run(`rebalance ${worldview.symbol}`, signer, [ix], await lookupTables(rpc), {
         worthSending: callsPhoenix,
