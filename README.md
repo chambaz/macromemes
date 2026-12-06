@@ -37,30 +37,7 @@ Each token accepts up to $5,000 in deposits while the program is new.
 
 ## How it works
 
-```mermaid
-flowchart TB
-  holder(["Holder · any Solana wallet"])
-  keeper(["Keeper · Railway cron, every 15 min"])
-  app["Web app · Next.js on Railway<br/>pairs, charts, funding, mint and redeem"]
-  api[("Phoenix API<br/>marks, candles, funding")]
-  program["<b>MacroMemes program</b> · Solana mainnet<br/>one worldview PDA per token: legs, weights, cap, last rebalance<br/>mints and burns the token (SPL + Metaplex metadata)"]
-
-  subgraph phoenix["Phoenix"]
-    direction LR
-    books["Perp order books<br/>gold, silver, oil, FX, stocks, BTC"]
-    traders["Trader accounts owned by the PDA<br/>cross margin + isolated subaccounts"]
-    hawkeye["Hawkeye<br/>equity and mark views"]
-  end
-
-  holder -- "browses" --> app
-  app -- "prices, funding" --> api
-  holder == "signs mint / redeem" ==> program
-  app -. "state and NAV" .-> program
-  keeper == "rebalance when a leg<br/>drifts more than 10%" ==> program
-  program -- "market orders" --> books
-  program -- "deposit, withdraw via Ember" --> traders
-  program -- "reads" --> hawkeye
-```
+![Architecture: holders, the web app and the keeper call one MacroMemes program, which trades on Phoenix](docs/architecture.png)
 
 Each worldview is a program PDA that is also a registered Phoenix trader. Holders never touch Phoenix: the program trades for them, by CPI, in the holder's own transaction.
 
@@ -69,29 +46,7 @@ Each worldview is a program PDA that is also a registered Phoenix trader. Holder
 - **Rebalance.** Prices move the weights. A keeper simulates a rebalance for every worldview every 15 minutes, and sends one only when a leg or its isolated collateral has drifted more than 10% from target. The program records the time of each rebalance, and the app shows it.
 - **Margin.** Phoenix trades commodities (gold, silver, oil) only on isolated accounts, so each commodity leg gets its own subaccount, funded with that leg's share. All other legs share one cross-margin account.
 
-One mint, one transaction:
-
-```mermaid
-sequenceDiagram
-  autonumber
-  actor Holder
-  participant P as MacroMemes program
-  participant H as Phoenix Hawkeye
-  participant E as Ember
-  participant X as Phoenix trader accounts
-  participant B as Perp order books
-
-  Holder->>P: mint(USDC amount, min shares)
-  P->>H: read equity and marks
-  P->>E: deposit the holder's USDC through the vault
-  E->>X: collateral to the cross account, each isolated leg's share to its subaccount
-  loop each leg (up to 6)
-    P->>B: fill-or-kill market order, at most 1% from the mark
-  end
-  P->>H: read equity again
-  P->>Holder: shares for the value added, after the holder's own fees
-  Note over Holder,B: If any step fails, everything reverts and the holder keeps their USDC.
-```
+![Mint: you pay USDC, the program deposits it on Phoenix and opens your share of every leg, then mints your shares](docs/mint.png)
 
 ## Built during the hackathon
 

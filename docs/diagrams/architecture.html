@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>MacroMemes architecture</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .canvas {
+        height: 900px;
+      }
+      .program {
+        left: 260px;
+        top: 372px;
+        width: 1080px;
+        height: 184px;
+        padding: 26px 32px;
+        background:
+          linear-gradient(var(--card), var(--card)) padding-box,
+          linear-gradient(90deg, var(--side-a), var(--side-b)) border-box;
+        border: 2px solid transparent;
+        box-shadow: 0 30px 80px -30px oklch(0 0 0 / 60%);
+      }
+      .program h3 {
+        font-family: var(--display);
+        font-variation-settings: "wdth" 125;
+        font-size: 30px;
+        font-weight: 700;
+        text-transform: uppercase;
+      }
+      .program .meta {
+        position: absolute;
+        top: 30px;
+        right: 32px;
+        font-family: var(--mono);
+        font-size: 16px;
+        color: var(--muted-foreground);
+      }
+      .phoenix {
+        position: absolute;
+        left: 48px;
+        right: 48px;
+        top: 626px;
+        bottom: 40px;
+        border-radius: 24px;
+        border: 1px dashed oklch(1 0 0 / 18%);
+      }
+      .phoenix .eyebrow {
+        position: absolute;
+        top: -12px;
+        left: 28px;
+        padding: 0 10px;
+        background: var(--background);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="canvas">
+      <div style="position: absolute; left: 64px; top: 56px">
+        <div class="eyebrow">Architecture</div>
+        <div class="title">One program. Every leg on Phoenix.</div>
+      </div>
+
+      <div class="box" style="left: 120px; top: 178px; width: 330px">
+        <h3>Holder</h3>
+        <p>Any Solana wallet</p>
+      </div>
+      <div class="box" style="left: 635px; top: 178px; width: 330px">
+        <h3>Web app</h3>
+        <p>Prices and funding from Phoenix</p>
+      </div>
+      <div class="box" style="left: 1150px; top: 178px; width: 330px">
+        <h3>Keeper</h3>
+        <p>Checks every 15 minutes</p>
+      </div>
+
+      <div class="box program">
+        <h3>MacroMemes program</h3>
+        <div class="meta">Solana mainnet</div>
+        <p>One PDA per token. Each PDA is a Phoenix trader, and mints and burns its own SPL token.</p>
+        <div class="chips">
+          <span class="chip a">BRRR</span><span class="chip b">HAWK</span>
+          <span class="chip a">STICKY</span><span class="chip b">TRANSITORY</span>
+          <span class="chip a">BUBBLE</span><span class="chip b">POP</span>
+          <span class="chip a">DIGIGLD</span><span class="chip b">BOOMERROCK</span>
+          <span class="chip a">USA</span><span class="chip b">SELLUSA</span>
+        </div>
+      </div>
+
+      <div class="phoenix"><div class="eyebrow">Phoenix</div></div>
+      <div class="box" style="left: 96px; top: 660px; width: 420px; height: 184px">
+        <h3>Hawkeye</h3>
+        <p>Equity and mark prices, read before and after every trade</p>
+      </div>
+      <div class="box" style="left: 590px; top: 660px; width: 420px; height: 184px">
+        <h3>Trader accounts</h3>
+        <p>Owned by the PDA: one cross-margin account, plus one isolated account per commodity leg</p>
+      </div>
+      <div class="box" style="left: 1084px; top: 660px; width: 420px; height: 184px">
+        <h3>Perp order books</h3>
+        <div class="chips" style="margin-top: 12px; gap: 6px">
+          <span class="chip">GOLD</span><span class="chip">SILVER</span><span class="chip">WTI</span>
+          <span class="chip">EUR</span><span class="chip">GBP</span><span class="chip">JPY</span>
+          <span class="chip">SPY</span><span class="chip">QQQ</span><span class="chip">NVDA</span>
+          <span class="chip">TSM</span><span class="chip">MU</span><span class="chip">ANT</span>
+          <span class="chip">BABA</span><span class="chip">BTC</span>
+        </div>
+      </div>
+
+      <svg class="wires" width="1600" height="900" viewBox="0 0 1600 900">
+        <defs>
+          <marker id="head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path class="tip" d="M0,0 L10,5 L0,10 z" />
+          </marker>
+          <marker id="head-strong" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path class="tip strong" d="M0,0 L10,5 L0,10 z" />
+          </marker>
+        </defs>
+        <!-- Holder, web app and keeper to the program -->
+        <path class="strong" d="M285,284 L285,366" marker-end="url(#head-strong)" />
+        <path class="dashed" d="M800,284 L800,366" marker-end="url(#head)" />
+        <path class="strong" d="M1315,284 L1315,366" marker-end="url(#head-strong)" />
+        <!-- Program to Phoenix -->
+        <path d="M306,558 L306,654" marker-end="url(#head)" />
+        <path d="M800,558 L800,654" marker-end="url(#head)" />
+        <path d="M1294,558 L1294,654" marker-end="url(#head)" />
+      </svg>
+
+      <div class="label strong" style="left: 302px; top: 314px">signs mint and redeem</div>
+      <div class="label" style="left: 817px; top: 314px">reads state and NAV</div>
+      <div class="label strong" style="left: 1332px; top: 314px">rebalances on drift</div>
+      <div class="label" style="left: 323px; top: 592px">reads equity and marks</div>
+      <div class="label" style="left: 817px; top: 592px">deposits and withdraws USDC</div>
+      <div class="label" style="left: 1311px; top: 592px">market orders</div>
+    </div>
+  </body>

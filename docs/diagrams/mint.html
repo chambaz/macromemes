@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>MacroMemes mint</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .canvas {
+        height: 900px;
+      }
+      .lane {
+        top: 176px;
+        width: 320px;
+        text-align: center;
+      }
+      .step {
+        position: absolute;
+        width: 500px;
+        text-align: center;
+      }
+      .step .what {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 22px;
+        font-weight: 600;
+      }
+      .step .num {
+        display: grid;
+        place-items: center;
+        width: 30px;
+        height: 30px;
+        border-radius: 999px;
+        font-family: var(--mono);
+        font-size: 15px;
+        font-weight: 500;
+        color: var(--background);
+        background: linear-gradient(135deg, var(--side-a), var(--side-b));
+      }
+      .step .how {
+        margin-top: 30px;
+        font-size: 17px;
+        color: var(--muted-foreground);
+      }
+      .note {
+        position: absolute;
+        left: 150px;
+        right: 150px;
+        top: 764px;
+        padding: 22px 28px;
+        border-radius: 18px;
+        text-align: center;
+        font-size: 20px;
+        background:
+          linear-gradient(var(--card), var(--card)) padding-box,
+          linear-gradient(90deg, var(--side-a), var(--side-b)) border-box;
+        border: 1.5px solid transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="canvas">
+      <div style="position: absolute; left: 64px; top: 56px">
+        <div class="eyebrow">Mint</div>
+        <div class="title">One transaction.</div>
+      </div>
+
+      <div class="box lane" style="left: 140px"><h3>You</h3></div>
+      <div class="box lane" style="left: 640px"><h3>MacroMemes program</h3></div>
+      <div class="box lane" style="left: 1140px"><h3>Phoenix</h3></div>
+
+      <svg class="wires" width="1600" height="900" viewBox="0 0 1600 900">
+        <defs>
+          <marker id="head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path class="tip strong" d="M0,0 L10,5 L0,10 z" />
+          </marker>
+        </defs>
+        <!-- Lifelines -->
+        <path class="dashed" d="M300,250 L300,730" />
+        <path class="dashed" d="M800,250 L800,730" />
+        <path class="dashed" d="M1300,250 L1300,730" />
+        <!-- Steps -->
+        <path class="strong" d="M306,320 L792,320" marker-end="url(#head)" />
+        <path class="strong" d="M806,425 L1292,425" marker-end="url(#head)" />
+        <path class="strong" d="M806,530 L1292,530" marker-end="url(#head)" />
+        <path class="strong" d="M794,635 L308,635" marker-end="url(#head)" />
+      </svg>
+
+      <div class="step" style="left: 300px; top: 286px">
+        <div class="what"><span class="num">1</span>Mint with USDC</div>
+        <div class="how">and the fewest shares you accept</div>
+      </div>
+      <div class="step" style="left: 800px; top: 391px">
+        <div class="what"><span class="num">2</span>Deposit the USDC</div>
+        <div class="how">into the token's own Phoenix accounts</div>
+      </div>
+      <div class="step" style="left: 800px; top: 496px">
+        <div class="what"><span class="num">3</span>Open your share of every leg</div>
+        <div class="how">fill-or-kill, at most 1% from the mark</div>
+      </div>
+      <div class="step" style="left: 300px; top: 601px">
+        <div class="what"><span class="num">4</span>Mint your shares</div>
+        <div class="how">priced on the value you added, after your own fees</div>
+      </div>
+
+      <div class="note">If any leg can't fill, the whole transaction reverts and you keep your USDC.</div>
+    </div>
+  </body>

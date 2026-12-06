@@ -1,0 +1,151 @@
+/* Shared look for the README diagrams: the web app's colors and fonts (web/src/app/globals.css). */
+@import url("https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Mona+Sans:wdth,wght@125,600;125,700&display=block");
+
+:root {
+  --background: oklch(0.13 0.004 265);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.17 0.004 265);
+  --muted: oklch(0.22 0.004 265);
+  --muted-foreground: oklch(0.708 0 0);
+  --border: oklch(1 0 0 / 10%);
+  --line: oklch(1 0 0 / 35%);
+  --side-a: oklch(0.82 0.16 75);
+  --side-b: oklch(0.8 0.13 215);
+  --sans: "Geist", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, monospace;
+  --display: "Mona Sans", var(--sans);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+/* The page outside the canvas stays transparent, so the rounded corners work on light and dark pages. */
+html,
+body {
+  background: transparent;
+}
+
+body {
+  font-family: var(--sans);
+  color: var(--foreground);
+  -webkit-font-smoothing: antialiased;
+}
+
+.canvas {
+  position: relative;
+  width: 1600px;
+  overflow: hidden;
+  border-radius: 32px;
+  background:
+    radial-gradient(60% 50% at 20% 0%, oklch(0.82 0.16 75 / 7%), transparent),
+    radial-gradient(60% 50% at 80% 0%, oklch(0.8 0.13 215 / 7%), transparent),
+    var(--background);
+}
+
+.eyebrow {
+  font-family: var(--mono);
+  font-size: 18px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+.title {
+  margin-top: 10px;
+  font-family: var(--display);
+  font-variation-settings: "wdth" 125;
+  font-size: 44px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+}
+
+.box {
+  position: absolute;
+  border-radius: 20px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--border);
+  padding: 22px 26px;
+}
+
+.box h3 {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.box p {
+  margin-top: 6px;
+  font-size: 18px;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.chip {
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-family: var(--mono);
+  font-size: 15px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+
+.chip.a {
+  background: oklch(0.82 0.16 75 / 12%);
+  color: var(--side-a);
+}
+
+.chip.b {
+  background: oklch(0.8 0.13 215 / 12%);
+  color: var(--side-b);
+}
+
+svg.wires {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+svg.wires path {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 2;
+}
+
+svg.wires path.strong {
+  stroke: var(--foreground);
+  stroke-width: 2.5;
+}
+
+svg.wires path.dashed {
+  stroke-dasharray: 6 7;
+}
+
+svg.wires path.tip {
+  fill: oklch(1 0 0 / 55%);
+  stroke: none;
+}
+
+svg.wires path.tip.strong {
+  fill: var(--foreground);
+}
+
+.label {
+  position: absolute;
+  font-size: 17px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.label.strong {
+  color: var(--foreground);
+}
