@@ -1,11 +1,12 @@
 import Link from "next/link"
 import { DayMove } from "@/components/live-stats"
+import { OddsBadge } from "@/components/odds-badge"
 import { Signed } from "@/components/signed"
 import { Sparkline } from "@/components/sparkline"
 import { fundingPerWeek } from "@/lib/basket"
 import { formatPercent } from "@/lib/format"
 import type { Histories } from "@/lib/history"
-import { basketSummary, fundingOdds, TONE_BG, TONE_TEXT, type Odds } from "@/lib/labels"
+import { basketSummary, TONE_BG, TONE_TEXT } from "@/lib/labels"
 import type { WorldviewOnchain } from "@/lib/onchain"
 import { change, lastDays, type TokenHistory } from "@/lib/performance"
 import type { FundingMap } from "@/lib/phoenix"
@@ -84,7 +85,10 @@ function TokenSide({
   funding?: FundingMap
   className?: string
 }) {
-  const recent = daily && lastDays(daily.points, 30)
+  // The last 7 days, as the 7-day figure beside it: every 4th hourly mark (and the latest), which
+  // keeps the shape without drawing 168 points in a small space.
+  const week = hourly && lastDays(hourly.points, 7)
+  const recent = week?.filter((_, i) => i % 4 === 0 || i === week.length - 1)
   return (
     <Link
       href={`/${worldview.symbol.toLowerCase()}`}
@@ -130,24 +134,3 @@ function Stat({ label, children }: { label: string; children: React.ReactNode })
   )
 }
 
-const ODDS_BADGE: Record<Odds["tone"], string> = {
-  down: "bg-down/10 text-down ring-down/20",
-  up: "bg-up/10 text-up ring-up/20",
-  neutral: "bg-muted text-muted-foreground ring-border",
-}
-
-/** Funding as odds: the favorite pays it, the underdog earns it. At the 7-day average. */
-function OddsBadge({ funding }: { funding: number | undefined }) {
-  if (funding === undefined) return null
-  const odds = fundingOdds(funding)
-  return (
-    <span
-      className={cn(
-        "inline-block rounded-full px-2.5 py-1 font-mono text-sm tabular-nums ring-1 ring-inset sm:text-xs",
-        ODDS_BADGE[odds.tone],
-      )}
-    >
-      {odds.role} · {odds.funding}
-    </span>
-  )
-}

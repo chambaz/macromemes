@@ -40,7 +40,7 @@ function rebase(points: Point[]): Point[] {
 
 /** The token against its rival over a chosen range, as the change from the start of the range. */
 export function PerformanceChart({ token, rival }: { token: Series; rival: Series }) {
-  const [range, setRange] = useState<Range>("30D")
+  const [range, setRange] = useState<Range>("7D")
   const { days, source } = RANGES[range]
   const tokenPoints = rebase(lastDays(token[source] ?? [], days))
   const rivalByDate = new Map(rebase(lastDays(rival[source] ?? [], days)))

@@ -54,12 +54,12 @@ export function basketSummary(legs: Leg[]): string[] {
  * Funding read as betting odds. The side that pays funding backs the view the crowd already holds:
  * the favorite. Its rival earns about the same rate: the underdog, paid to disagree.
  */
-export type Odds = { role: "Favorite" | "Underdog" | "Even"; funding: string; tone: "down" | "up" | "neutral" }
+export type Odds = { role: "Favorite" | "Underdog" | "Even"; funding: string }
 
 /** The odds for a token that earns `perWeek` of its value a week in funding (negative: it pays). */
 export function fundingOdds(perWeek: number): Odds {
   const rate = formatPercent(Math.abs(perWeek))
-  if (rate === formatPercent(0)) return { role: "Even", funding: "no funding", tone: "neutral" }
-  if (perWeek < 0) return { role: "Favorite", funding: `pays ${rate} a week`, tone: "down" }
-  return { role: "Underdog", funding: `earns ${rate} a week`, tone: "up" }
+  if (rate === formatPercent(0)) return { role: "Even", funding: "no funding" }
+  if (perWeek < 0) return { role: "Favorite", funding: `pays ${rate} a week` }
+  return { role: "Underdog", funding: `earns ${rate} a week` }
 }

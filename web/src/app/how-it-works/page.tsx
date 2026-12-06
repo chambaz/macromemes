@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 
 export default function HowItWorks() {
   return (
-    <div className="mx-auto max-w-3xl px-4 py-12 sm:px-6 sm:py-20">
+    <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-20">
       <p className="font-mono text-sm tracking-wide text-muted-foreground uppercase">How it works</p>
       <h1 className="mt-4 font-display text-4xl font-semibold tracking-tight text-balance uppercase sm:text-6xl">
         One token, one view.
@@ -21,7 +21,7 @@ export default function HowItWorks() {
         Tokens come in rival pairs that hold exactly opposite baskets, so you pick a side.
       </p>
 
-      <div className="mt-12 flex flex-col gap-10 text-base sm:mt-16">
+      <div className="mt-12 divide-y divide-border border-t border-border text-base sm:mt-16">
         <Section title="Mint">
           <p>
             You pay USDC. In the same transaction, the program opens your share of every leg on Phoenix&apos;s order book
@@ -64,9 +64,9 @@ export default function HowItWorks() {
             hold one side, that side pays the other.
           </p>
           <p>
-            So in each pair, the token that pays funding is the <strong className="text-down">favorite</strong>: it backs
+            So in each pair, the token that pays funding is the <strong className="text-foreground">favorite</strong>: it backs
             the view the crowd already holds, and it gains only if the world moves further than the crowd expects. Its
-            rival is the <strong className="text-up">underdog</strong>: it earns about the same rate, so it is paid to
+            rival is the <strong className="text-foreground">underdog</strong>: it earns about the same rate, so it is paid to
             wait, and it wins outright if the crowd is wrong. When the crowd changes its mind, funding flips, and so do
             the odds.
           </p>
@@ -122,9 +122,10 @@ export default function HowItWorks() {
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section>
+    // Title on the left, text on the right: the page spans the container, and lines stay readable.
+    <section className="grid gap-3 py-8 lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-12 lg:py-10">
       <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
-      <div className="mt-3 flex max-w-[65ch] flex-col gap-3 text-pretty text-muted-foreground">{children}</div>
+      <div className="flex max-w-[75ch] flex-col gap-3 text-pretty text-muted-foreground">{children}</div>
     </section>
   )
 }

@@ -31,8 +31,8 @@ describe("labels", () => {
   })
 
   it("reads funding as odds", () => {
-    expect(fundingOdds(-0.0026)).toEqual({ role: "Favorite", funding: "pays 0.26% a week", tone: "down" })
-    expect(fundingOdds(0.0026)).toEqual({ role: "Underdog", funding: "earns 0.26% a week", tone: "up" })
+    expect(fundingOdds(-0.0026)).toEqual({ role: "Favorite", funding: "pays 0.26% a week" })
+    expect(fundingOdds(0.0026)).toEqual({ role: "Underdog", funding: "earns 0.26% a week" })
     expect(fundingOdds(0.00001).role).toBe("Even")
     expect(fundingOdds(-0.00001).role).toBe("Even")
   })

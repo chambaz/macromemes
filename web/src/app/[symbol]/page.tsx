@@ -3,6 +3,7 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { BasketTable } from "@/components/basket-table"
+import { OddsBadge } from "@/components/odds-badge"
 import { DayMove, MarketActivity } from "@/components/live-stats"
 import { PerformanceChart } from "@/components/performance-chart"
 import { Signed } from "@/components/signed"
@@ -11,7 +12,7 @@ import { TradePanel } from "@/components/trade-panel"
 import { fundingPerWeek } from "@/lib/basket"
 import { loadFunding } from "@/lib/funding"
 import { loadHistories, type Histories } from "@/lib/history"
-import { fundingOdds, TONE_TEXT } from "@/lib/labels"
+import { TONE_TEXT } from "@/lib/labels"
 import { loadOnchain, type WorldviewOnchain } from "@/lib/onchain"
 import { change, type TokenHistory } from "@/lib/performance"
 import { cn } from "@/lib/utils"
@@ -51,9 +52,7 @@ export default async function WorldviewPage({ params }: PageProps<"/[symbol]">) 
 
       <div className="mt-8 flex flex-col gap-x-6 gap-y-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="font-mono text-sm tracking-wide text-muted-foreground uppercase">
-            {pair.axis} · {LEVERAGE}x
-          </p>
+          <OddsBadge funding={fundingPerWeek(worldview.legs, funding)} />
           <h1 className={cn("mt-3 font-display text-5xl font-semibold tracking-tight uppercase sm:text-7xl", TONE_TEXT[worldview.tone])}>
             {worldview.name}
           </h1>
@@ -70,7 +69,7 @@ export default async function WorldviewPage({ params }: PageProps<"/[symbol]">) 
         </Link>
       </div>
 
-      <dl className="mt-10 grid grid-cols-2 gap-6 border-y border-border py-6 sm:grid-cols-3 lg:grid-cols-6">
+      <dl className="mt-10 grid grid-cols-2 gap-6 border-y border-border py-6 sm:grid-cols-3 lg:grid-cols-5">
         <Stat label="24h">
           <DayMove legs={worldview.legs} />
         </Stat>
@@ -79,9 +78,6 @@ export default async function WorldviewPage({ params }: PageProps<"/[symbol]">) 
         </Stat>
         <Stat label="30 days">
           <Signed value={daily && change(daily.points, 30)} />
-        </Stat>
-        <Stat label="Odds">
-          <OddsStat funding={fundingPerWeek(worldview.legs, funding)} />
         </Stat>
         <Stat label="Perps open interest">
           <MarketActivity legs={worldview.legs} metric="openInterest" />
@@ -158,33 +154,22 @@ function LateLegs({ worldview, history }: { worldview: Worldview; history?: Toke
 }
 
 /** Favorite or underdog, from the funding the token pays or earns. */
-function OddsStat({ funding }: { funding: number | undefined }) {
-  if (funding === undefined) return <span className="text-muted-foreground">–</span>
-  const odds = fundingOdds(funding)
-  return (
-    <>
-      <span className={cn(odds.tone === "down" && "text-down", odds.tone === "up" && "text-up")}>{odds.role}</span>
-      <span className="mt-0.5 block font-mono text-sm text-muted-foreground tabular-nums">{odds.funding}</span>
-    </>
-  )
-}
-
 /** When the keeper last traded the basket back to its weights. */
 function Keeper({ live }: { live?: WorldviewOnchain }) {
   return (
     <p className="mt-4 max-w-prose text-base text-pretty text-muted-foreground sm:text-sm">
       A keeper checks the basket every 15 minutes and, when a leg drifts more than 10%, trades it back to its weights (when the order book lets it fill).{" "}
-      <span className="text-foreground">
-        {!live ? (
-          "Not live yet."
-        ) : live.lastRebalancedAt ? (
-          <>
-            Last rebalance: <TimeAgo seconds={live.lastRebalancedAt} />.
-          </>
-        ) : (
-          "No rebalance yet: nothing has drifted that far."
-        )}
-      </span>
+      {live && (
+        <span className="text-foreground">
+          {live.lastRebalancedAt ? (
+            <>
+              Last rebalance: <TimeAgo seconds={live.lastRebalancedAt} />.
+            </>
+          ) : (
+            "No rebalance yet: nothing has drifted that far."
+          )}
+        </span>
+      )}
     </p>
   )
 }
