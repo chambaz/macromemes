@@ -12,16 +12,17 @@
 //! 4. collateral_mint  Phoenix collateral (Ember canonical) mint
 //! 5. vault_usdc       writable: worldview's USDC associated token account
 //! 6. vault_collateral writable: worldview's collateral associated token account
-//! 7. system_program
-//! 8. token_program
-//! 9. associated_token_program
-//! 10. program_data     this program's ProgramData account: the admin must be its upgrade authority
+//! 7. dead_shares      writable: worldview's share associated token account (holds `DEAD_SHARES`)
+//! 8. system_program
+//! 9. token_program
+//! 10. associated_token_program
+//! 11. program_data     this program's ProgramData account: the admin must be its upgrade authority
 //!
 //! Only when a leg is isolated:
-//! 11. phoenix_program
-//! 12. phoenix_log_authority
-//! 13. phoenix_global_config
-//! 14. cross_trader     Phoenix trader PDA, subaccount 0 (must exist)
+//! 12. phoenix_program
+//! 13. phoenix_log_authority
+//! 14. phoenix_global_config
+//! 15. cross_trader     Phoenix trader PDA, subaccount 0 (must exist)
 //! Then one isolated trader PDA (writable) per isolated leg, in leg order, at that leg's
 //! subaccount; then the global_trader_index accounts (count in params).
 //!
@@ -42,8 +43,9 @@ use crate::accounts::{create_associated_token_account, create_pda_account};
 use crate::error::MacroMemesError;
 use crate::state::{
     ASSOCIATED_TOKEN_PROGRAM_ID, BPS, CROSS_SUBACCOUNT, Leg, MAX_ISOLATED_SUBACCOUNT, MAX_LEGS,
-    MAX_LEVERAGE_BPS, MAX_SLIPPAGE_BPS, MAX_SYMBOL_LEN, MINT_SEED, SHARE_DECIMALS, WORLDVIEW_SEED, Worldview,
-    associated_token_address, mint_address, phoenix_trader_address, worldview_address,
+    MAX_LEVERAGE_BPS, MAX_MIN_MINT, MAX_SLIPPAGE_BPS, MAX_SYMBOL_LEN, MIN_SLIPPAGE_BPS, MINT_SEED,
+    SHARE_DECIMALS, WORLDVIEW_SEED, Worldview, associated_token_address, mint_address,
+    phoenix_trader_address, worldview_address,
 };
 
 /// Mint and redeem check each leg's order book against its `asset_id`, so a wrong pairing fails
@@ -72,6 +74,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         collateral_mint,
         vault_usdc,
         vault_collateral,
+        dead_shares,
         system_program,
         token_program,
         associated_token_program,
@@ -100,6 +103,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         || share_mint.key() != &mint_key
         || vault_usdc.key() != &associated_token_address(&worldview_key, usdc_mint.key())
         || vault_collateral.key() != &associated_token_address(&worldview_key, collateral_mint.key())
+        || dead_shares.key() != &associated_token_address(&worldview_key, &mint_key)
     {
         return Err(MacroMemesError::InvalidAccount.into());
     }
@@ -125,7 +129,11 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         freeze_authority: None,
     }
     .invoke()?;
-    for (vault, mint) in [(vault_usdc, usdc_mint), (vault_collateral, collateral_mint)] {
+    for (vault, mint) in [
+        (vault_usdc, usdc_mint),
+        (vault_collateral, collateral_mint),
+        (dead_shares, share_mint),
+    ] {
         create_associated_token_account(
             admin,
             vault,
@@ -181,8 +189,11 @@ fn validate_params(params: &InitializeParams) -> ProgramResult {
     if params.leverage_bps == 0 || params.leverage_bps > MAX_LEVERAGE_BPS {
         return Err(MacroMemesError::InvalidLeverage.into());
     }
-    if params.max_slippage_bps == 0 || params.max_slippage_bps > MAX_SLIPPAGE_BPS {
+    if !(MIN_SLIPPAGE_BPS..=MAX_SLIPPAGE_BPS).contains(&params.max_slippage_bps) {
         return Err(MacroMemesError::InvalidSlippage.into());
+    }
+    if params.min_mint > MAX_MIN_MINT {
+        return Err(MacroMemesError::InvalidAmount.into());
     }
     let legs = &params.legs;
     if legs.is_empty() || legs.len() > MAX_LEGS {

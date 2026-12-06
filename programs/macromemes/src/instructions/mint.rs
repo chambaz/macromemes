@@ -2,7 +2,8 @@
 //!
 //! Pricing: shares = supply × (equity_after − equity_before_post) / equity_before_post, where
 //! equity_before_post is the pre-mint equity revalued at the post-trade marks. The minter pays
-//! their own slippage and fees, and their trades never revalue other holders.
+//! their own slippage and fees, and their trades never revalue other holders. The first mint
+//! prices a share at one USDC atom and locks `DEAD_SHARES` of it in the worldview's own account.
 //!
 //! Orders are fill-or-kill and fail rather than fill more than `max_slippage_bps` from Phoenix's
 //! mark price, which is oracle-weighted and clamped against the book.
@@ -15,6 +16,7 @@
 //! 4. user_shares      writable: the user's token account for the share mint
 //! 5. vault_usdc       writable
 //! 6. vault_collateral writable
+//! 7. dead_shares      writable: the worldview's share account; used by the first mint only
 //!
 //! Then the shared venue accounts (see `venue.rs`).
 
@@ -31,7 +33,7 @@ use crate::cpi::{Authority, Order, Vaults, ember_deposit, market_order, phoenix_
 use crate::error::MacroMemesError;
 use crate::math::{limit_price_ticks, mark_move_pnl, open_side, order_base_lots, shares_to_mint};
 use crate::phoenix::Position;
-use crate::state::{MAX_LEGS, WORLDVIEW_SEED, Worldview};
+use crate::state::{DEAD_SHARES, MAX_LEGS, WORLDVIEW_SEED, Worldview, associated_token_address};
 use crate::venue::Venue;
 
 #[derive(BorshSerialize, BorshDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +57,7 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
         user_shares,
         vault_usdc,
         vault_collateral,
+        dead_shares,
         rest @ ..,
     ] = accounts
     else {
@@ -163,7 +166,23 @@ pub fn process(accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     let after = positions(&venue, &worldview)?;
     let equity_before_post = revalue(&venue, equity_before, &before, &after)?;
     let supply = Mint::from_account_info(share_mint)?.supply();
-    let shares = shares_to_mint(supply, equity_before_post, equity_after)?;
+    let mut shares = shares_to_mint(supply, equity_before_post, equity_after)?;
+    if supply == 0 {
+        if dead_shares.key() != &associated_token_address(worldview_account.key(), share_mint.key()) {
+            return Err(MacroMemesError::InvalidAccount.into());
+        }
+        shares = shares
+            .checked_sub(DEAD_SHARES)
+            .filter(|&rest| rest > 0)
+            .ok_or(MacroMemesError::MintTooSmall)?;
+        MintTo {
+            mint: share_mint,
+            account: dead_shares,
+            mint_authority: worldview_account,
+            amount: DEAD_SHARES,
+        }
+        .invoke_signed(&signer)?;
+    }
     if shares < params.min_shares_out {
         return Err(MacroMemesError::SlippageExceeded.into());
     }

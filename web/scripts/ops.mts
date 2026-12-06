@@ -3,12 +3,15 @@
  * transaction; add --send to send it.
  *
  *   pnpm ops plan                        what each worldview needs, and what is ready
- *   pnpm ops init <SYMBOL> [--send]      initialize a worldview (the payer must be the upgrade authority)
+ *   pnpm ops init <SYMBOL> [--send]      initialize a worldview (the payer must be the upgrade authority), then verify it
+ *   pnpm ops verify <SYMBOL>             check a worldview's stored config, legs and mints against the app's config
+ *   pnpm ops metadata <SYMBOL> [--send]  give its share token a name and image in wallets (Metaplex)
  *   pnpm ops table [--send]              create the shared address lookup table, or add missing addresses
  *   pnpm ops mint <SYMBOL> <USDC> [--send]
  *   pnpm ops redeem <SYMBOL> <SHARES|all> [--send]
  *   pnpm ops rebalance <SYMBOL> [--send] (signed by the keeper key)
- *   pnpm ops keeper [--send]             rebalance every worldview whose legs or collateral drifted
+ *   pnpm ops keeper [--send]             rebalance every worldview whose legs or collateral drifted; fails if
+ *                                        Phoenix turns on its deposit cooldown (then one mint blocks all redeems)
  *   pnpm ops nav <SYMBOL>
  *
  * Environment: RPC_URL (default: public mainnet), KEYPAIR (default: ../.local/keys/payer.json),
@@ -43,9 +46,11 @@ import { LAUNCH } from "@/lib/basket"
 import { fetchMarketStats } from "@/lib/phoenix"
 import { associatedTokenAddress, programDataAddress } from "@/lib/program/addresses"
 import { navCodec, worldviewCodec } from "@/lib/program/codecs"
-import { ATOMS_PER_USDC, PHOENIX_PROGRAM_ID, PROGRAM_ID, USDC_MINT } from "@/lib/program/constants"
+import { SITE_URL } from "@/lib/config"
+import { ATOMS_PER_USDC, PHOENIX_GLOBAL_CONFIG, PHOENIX_PROGRAM_ID, PROGRAM_ID, USDC_MINT } from "@/lib/program/constants"
 import { exchangeMarket, fetchExchange, type Exchange } from "@/lib/program/exchange"
 import {
+  createMetadataInstruction,
   initializeInstruction,
   lookupTableAddresses,
   mintInstruction,
@@ -174,7 +179,7 @@ async function plan() {
   console.log(`payer ${signer.address}: ${(Number(sol) / 1e9).toFixed(4)} SOL, ${usd(BigInt(usdcBalance))} USDC`)
   console.log(`program ${PROGRAM_ID}: ${(await exists(await programDataAddress())) ? "deployed" : "not deployed"}`)
   console.log(`lookup table: ${lookupTable ?? "none"}`)
-  console.log(`launch: ${LEVERAGE}x, slippage ${LAUNCH.maxSlippage * 100}%, cap $${LAUNCH.depositCap}, min mint $${LAUNCH.minMint}\n`)
+  console.log(`launch: ${LEVERAGE}x, slippage ${LAUNCH.maxSlippage * 100}%, cap $${LAUNCH.depositCap}, min mint per pair\n`)
 
   for (const worldview of WORLDVIEWS) {
     const legs = programLegs(worldview, exchange)
@@ -183,7 +188,7 @@ async function plan() {
     console.log(
       `${worldview.symbol} ${accounts.worldview}: ${onboarded ? "onboarded" : "NOT onboarded"}, ${initialized ? "initialized" : "not initialized"}`,
     )
-    for (const { leg, lotValue, lots } of lotsPerLeg(worldview, exchange, marks, LAUNCH.minMint)) {
+    for (const { leg, lotValue, lots } of lotsPerLeg(worldview, exchange, marks, worldview.minMint)) {
       const market = exchangeMarket(exchange, leg.market)
       const programLeg = legs[worldview.legs.indexOf(leg)]
       console.log(
@@ -208,9 +213,71 @@ async function init(worldview: Worldview) {
     leverageBps: LEVERAGE * 10_000,
     maxSlippageBps: LAUNCH.maxSlippage * 10_000,
     depositCap: BigInt(LAUNCH.depositCap * ATOMS_PER_USDC),
-    minMint: BigInt(LAUNCH.minMint * ATOMS_PER_USDC),
+    minMint: BigInt(worldview.minMint * ATOMS_PER_USDC),
   })
-  await run(`initialize ${worldview.symbol}`, signer, [ix])
+  const { sent } = await run(`initialize ${worldview.symbol}`, signer, [ix])
+  if (sent) await verify(worldview)
+}
+
+/**
+ * Checks a worldview's stored state against what the app intends: config, keys, mints and each leg
+ * (asset, order book, spline, weight, subaccount), and that each order book is a live Phoenix
+ * account. Initialize stores these for good, so run this before seeding any money.
+ */
+async function verify(worldview: Worldview) {
+  const exchange = await fetchExchange()
+  const live = await liveAccounts(rpc, worldview, exchange)
+  if (!live.initialized || !live.state) throw new Error(`${worldview.symbol} is not initialized`)
+  const { state } = live
+  const expected = await worldviewAccounts(worldview.symbol, programLegs(worldview, exchange), exchange)
+  const problems: string[] = []
+  const check = (what: string, actual: unknown, wanted: unknown) => {
+    if (String(actual) !== String(wanted)) problems.push(`${what}: stored ${actual}, expected ${wanted}`)
+  }
+  check("admin", state.admin, (await payer()).address)
+  check("keeper", state.keeper, (await keeper()).address)
+  check("share mint", state.shareMint, expected.shareMint)
+  check("USDC vault", state.vaultUsdc, expected.vaultUsdc)
+  check("collateral vault", state.vaultCollateral, expected.vaultCollateral)
+  check("collateral mint", exchange.collateralMint, PHOENIX_COLLATERAL_MINT)
+  check("leverage", state.leverageBps, LEVERAGE * 10_000)
+  check("max slippage", state.maxSlippageBps, LAUNCH.maxSlippage * 10_000)
+  check("deposit cap", state.depositCap, BigInt(LAUNCH.depositCap * ATOMS_PER_USDC))
+  check("min mint", state.minMint, BigInt(worldview.minMint * ATOMS_PER_USDC))
+  check("leg count", state.legCount, expected.legs.length)
+  expected.legs.forEach((leg, i) => {
+    const stored = state.legs[i]
+    for (const field of ["assetId", "orderbook", "spline", "weightBps", "subaccount"] as const) {
+      check(`leg ${i} (${worldview.legs[i].market}) ${field}`, stored[field], leg[field])
+    }
+  })
+  const books = await rpc.getMultipleAccounts(expected.legs.map((leg) => leg.orderbook), { encoding: "base64", dataSlice: { offset: 0, length: 0 } }).send()
+  books.value.forEach((book, i) => {
+    if (book?.owner !== PHOENIX_PROGRAM_ID) problems.push(`leg ${i} (${worldview.legs[i].market}) order book is not a Phoenix account`)
+  })
+  if (problems.length > 0) throw new Error(`${worldview.symbol} does not match:\n  ${problems.join("\n  ")}`)
+  console.log(`${worldview.symbol}: verified config, keys, mints and ${expected.legs.length} legs`)
+}
+
+/** Wallets show the share token with this name, ticker and the image in its metadata JSON. */
+async function metadata(worldview: Worldview) {
+  const { accounts, initialized } = await context(worldview)
+  if (!initialized) throw new Error(`${worldview.symbol} is not initialized`)
+  const signer = await payer()
+  const uri = `${SITE_URL}/tokens/${worldview.symbol.toLowerCase()}/metadata.json`
+  const response = await fetch(uri)
+  if (!response.ok) throw new Error(`${uri} answers ${response.status}: deploy the site first`)
+  const ix = await createMetadataInstruction(signer, accounts, { name: worldview.name, symbol: worldview.ticker, uri })
+  await run(`metadata ${worldview.symbol} (${worldview.name}, ${worldview.ticker}, ${uri})`, signer, [ix])
+}
+
+/** Phoenix's global config field `deposit_cooldown_period_in_slots`, at byte 512 (checked against quote_decimals at 505). */
+async function depositCooldownSlots(): Promise<bigint> {
+  const { value } = await rpc.getAccountInfo(PHOENIX_GLOBAL_CONFIG, { encoding: "base64", dataSlice: { offset: 505, length: 15 } }).send()
+  if (!value) throw new Error("Phoenix global config not found")
+  const bytes = getBase64Encoder().encode(value.data[0])
+  if (bytes[0] !== 6) throw new Error("Phoenix global config layout changed: quote_decimals is not at byte 505")
+  return new DataView(bytes.buffer, bytes.byteOffset).getBigUint64(7, true)
 }
 
 /** Every address any worldview's transactions use, without duplicates: rivals share their markets. */
@@ -322,6 +389,10 @@ async function keeperRun() {
       console.error(`${worldview.symbol}: ${error instanceof Error ? error.message : error}`)
     }
   }
+  // A deposit cooldown makes any mint block every withdrawal from the shared trader accounts, so
+  // one minter could hold up all redeems. Phoenix mainnet has none today; fail loudly if it starts.
+  const cooldown = await depositCooldownSlots()
+  if (cooldown > 0n) throw new Error(`Phoenix deposit cooldown is ${cooldown} slots: pause mints (update_config) until it is 0`)
   if (failed > 0) throw new Error(`${failed} worldview(s) failed`)
 }
 
@@ -343,6 +414,8 @@ async function nav(worldview: Worldview) {
 const commands: Record<string, () => Promise<unknown>> = {
   plan,
   init: () => init(worldviewArg()),
+  verify: () => verify(worldviewArg()),
+  metadata: () => metadata(worldviewArg()),
   table,
   mint: () => mint(worldviewArg(), Number(args[1])),
   redeem: () => redeem(worldviewArg(), args[1] ?? "all"),

@@ -34,6 +34,7 @@ pub mod tag {
     pub const REDEEM: u8 = 3;
     pub const REBALANCE: u8 = 4;
     pub const UPDATE_CONFIG: u8 = 5;
+    pub const CREATE_METADATA: u8 = 6;
 }
 
 entrypoint!(process_instruction);
@@ -51,6 +52,7 @@ pub fn process_instruction(program_id: &Pubkey, accounts: &[AccountInfo], data: 
         tag::REDEEM => instructions::redeem::process(accounts, data),
         tag::REBALANCE => instructions::rebalance::process(accounts, data),
         tag::UPDATE_CONFIG => instructions::update_config::process(accounts, data),
+        tag::CREATE_METADATA => instructions::create_metadata::process(accounts, data),
         _ => Err(MacroMemesError::UnknownInstruction.into()),
     }
 }

@@ -30,8 +30,14 @@ export default function HowItWorks() {
           </p>
           <p>
             If a leg would fill more than {LAUNCH.maxSlippage * 100}% from its mark, the whole transaction fails and you
-            keep your USDC. The minimum mint is {formatUsd(LAUNCH.minMint)}, and deposits are capped at{" "}
+            keep your USDC. Each leg buys whole lots on Phoenix, so each pair has a minimum mint, from $10 to $80, that
+            keeps every leg within about 10% of its weight. Deposits are capped at{" "}
             {formatUsd(LAUNCH.depositCap)} per token while the program is new.
+          </p>
+          <p>
+            The very first mint of each token locks $1 of its shares in the token&apos;s own account for good. Supply
+            then never drops to zero, which stops anyone from pushing the share price to an extreme and rounding later
+            minters down.
           </p>
         </Section>
 

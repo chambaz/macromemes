@@ -54,7 +54,7 @@ export function TradePanel({
   let problem: string | undefined
   if (!Number.isFinite(value) || value <= 0) problem = "Enter an amount."
   else if (mode === "mint" && paused) problem = "Minting is paused for this worldview. Redeeming still works."
-  else if (mode === "mint" && value < LAUNCH.minMint) problem = `The minimum mint is ${formatUsd(LAUNCH.minMint)}.`
+  else if (mode === "mint" && value < worldview.minMint) problem = `The minimum mint is ${formatUsd(worldview.minMint)}.`
   else if (mode === "mint" && value > LAUNCH.depositCap) problem = `Deposits are capped at ${formatUsd(LAUNCH.depositCap)} per worldview.`
   else if (closed.length > 0) problem = `${closed.map((leg) => MARKETS[leg.market].name).join(" and ")} is closed now. Try again when it opens.`
   else if (!data) problem = "Waiting for Phoenix prices."

@@ -159,9 +159,7 @@ fn everyone_exits(world: &mut World) {
     );
     let rest = world.shares(false);
     world.redeem(false, rest).expect("the last holder redeems");
-    let end = world.nav();
-    assert_eq!(end.supply, 0);
-    assert!(end.equity.abs() < 10_000, "left behind: {}", end.equity);
+    assert_only_dead_shares_left(&world.nav(), per_share(&after));
 }
 
 #[test]
@@ -267,9 +265,5 @@ fn a_rebalance_with_nothing_drifted_makes_no_phoenix_call() {
     let phoenix = format!("Program {} invoke [2]", *PHOENIX_PROGRAM_ID);
     // Rounding after the mints leaves the isolated accounts a little off target, inside the band:
     // the keeper's check sees no work, so it sends nothing.
-    assert!(
-        !meta.logs.iter().any(|line| *line == phoenix),
-        "{}",
-        meta.logs.join("\n")
-    );
+    assert!(!meta.logs.contains(&phoenix), "{}", meta.logs.join("\n"));
 }

@@ -37,11 +37,22 @@ import { LiteSVM, FailedTransactionMetadata } from "litesvm"
 import { LAUNCH } from "@/lib/basket"
 import { associatedTokenAddress, programDataAddress } from "@/lib/program/addresses"
 import { navCodec, worldviewCodec } from "@/lib/program/codecs"
-import { ATOMS_PER_USDC, EMBER_PROGRAM_ID, HAWKEYE_PROGRAM_ID, PHOENIX_PROGRAM_ID, PROGRAM_ID, UPGRADEABLE_LOADER_ID, USDC_MINT } from "@/lib/program/constants"
+import {
+  ATOMS_PER_USDC,
+  DEAD_SHARES,
+  EMBER_PROGRAM_ID,
+  HAWKEYE_PROGRAM_ID,
+  PHOENIX_PROGRAM_ID,
+  PROGRAM_ID,
+  TOKEN_METADATA_PROGRAM_ID,
+  UPGRADEABLE_LOADER_ID,
+  USDC_MINT,
+} from "@/lib/program/constants"
 import { fetchExchange } from "@/lib/program/exchange"
 import {
   initializeInstruction,
   lookupTableAddresses,
+  createMetadataInstruction,
   mintInstruction,
   rebalanceInstruction,
   redeemInstruction,
@@ -76,6 +87,7 @@ svm.addProgramFromFile(PROGRAM_ID, resolve(ROOT, "target/deploy/macromemes.so"))
 svm.addProgramFromFile(PHOENIX_PROGRAM_ID, resolve(BINARIES, "phoenix_eternal-mainnet.so"))
 svm.addProgramFromFile(EMBER_PROGRAM_ID, resolve(BINARIES, "phoenix_ember_program-mainnet.so"))
 svm.addProgramFromFile(HAWKEYE_PROGRAM_ID, resolve(BINARIES, "phoenix_hawkeye-mainnet.so"))
+svm.addProgramFromFile(TOKEN_METADATA_PROGRAM_ID, resolve(ROOT, "programs/macromemes/tests/fixtures/mpl_token_metadata.so"))
 
 // Copy every account the transactions touch from mainnet, at one slot.
 const init = await initializeInstruction(exchange, payer, accounts, {
@@ -83,7 +95,7 @@ const init = await initializeInstruction(exchange, payer, accounts, {
   leverageBps: LEVERAGE * 10_000,
   maxSlippageBps: LAUNCH.maxSlippage * 10_000,
   depositCap: BigInt(LAUNCH.depositCap * ATOMS_PER_USDC),
-  minMint: BigInt(LAUNCH.minMint * ATOMS_PER_USDC),
+  minMint: BigInt(worldview.minMint * ATOMS_PER_USDC),
 })
 const table = lookupTableAddresses(exchange, accounts)
 const programs: Address[] = [PROGRAM_ID, PHOENIX_PROGRAM_ID, EMBER_PROGRAM_ID, HAWKEYE_PROGRAM_ID]
@@ -211,11 +223,12 @@ async function nav() {
 }
 
 await send(`initialize ${symbol}`, [init], false)
+await send("create_metadata", [await createMetadataInstruction(payer, accounts, { name: symbol, symbol, uri: `https://example.com/tokens/${symbol}.json` })], false)
 const createShares = await getCreateAssociatedTokenIdempotentInstructionAsync({ payer, owner: payer.address, mint: accounts.shareMint })
 const usdcIn = BigInt(usdc * ATOMS_PER_USDC)
-await send(`mint ${usd(usdcIn)}`, [createShares, mintInstruction(exchange, accounts, payer, payerUsdc, payerShares, usdcIn, (usdcIn * 97n) / 100n)])
+await send(`mint ${usd(usdcIn)}`, [createShares, mintInstruction(exchange, accounts, payer, payerUsdc, payerShares, usdcIn, ((usdcIn - DEAD_SHARES) * 97n) / 100n)])
 const shares = balance(payerShares)
-console.log(`  minted ${usd(shares)} shares`)
+console.log(`  minted ${usd(shares)} shares; ${usd(balance(accounts.deadShares))} locked as dead shares`)
 await nav()
 // Straight after a mint nothing has drifted: the keeper's check should find no Phoenix call.
 const rebalanced = await send("rebalance", [rebalanceInstruction(exchange, accounts, payer)])
@@ -225,6 +238,7 @@ if (!worldviewAccount.exists) throw new Error("the worldview account is missing 
 const state = worldviewCodec.decode(worldviewAccount.data)
 console.log(`  Phoenix calls: ${phoenixCalls} (keeper would ${phoenixCalls ? "send" : "skip"}); last rebalanced at ${state.lastRebalancedAt}`)
 const before = balance(payerUsdc)
-await send("redeem all", [redeemInstruction(exchange, accounts, payer, payerShares, payerUsdc, shares, 1n)])
+await send("redeem half", [redeemInstruction(exchange, accounts, payer, payerShares, payerUsdc, shares / 2n, 1n)])
+await send("redeem the rest", [redeemInstruction(exchange, accounts, payer, payerShares, payerUsdc, balance(payerShares), 1n)])
 console.log(`  received ${usd(balance(payerUsdc) - before)} for ${usd(usdcIn)} deposited`)
 await nav()

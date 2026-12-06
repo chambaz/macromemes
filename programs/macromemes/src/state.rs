@@ -19,6 +19,16 @@ pub const BPS: i64 = 10_000;
 /// Hard ceiling on leverage. The product uses 2x; 3x brings liquidation within a ~30% move.
 pub const MAX_LEVERAGE_BPS: u16 = 30_000;
 pub const MAX_SLIPPAGE_BPS: u16 = 500;
+/// Floor on the slippage limit. Lower than this, fill-or-kill closes would fail in normal markets,
+/// so no config can block redeems.
+pub const MIN_SLIPPAGE_BPS: u16 = 25;
+/// Ceiling on the minimum mint, in USDC atoms ($1,000). Partial redeems below the minimum mint
+/// are refused, so this bounds how much the admin can restrict them.
+pub const MAX_MIN_MINT: u64 = 1_000_000_000;
+/// Shares the first mint locks in the worldview's own share account, where nothing can move them
+/// ($1 at launch). Supply never returns to zero, so nobody can make one share atom worth a fortune
+/// and round later minters down, and value left after the last holder exits stays with shares.
+pub const DEAD_SHARES: u64 = 1_000_000;
 /// Phoenix subaccount index of the cross-margin account.
 pub const CROSS_SUBACCOUNT: u8 = 0;
 /// Highest Phoenix subaccount index an isolated leg may use. Each isolated leg has its own
@@ -28,7 +38,9 @@ pub const MAX_ISOLATED_SUBACCOUNT: u8 = 4;
 pub const SHARE_DECIMALS: u8 = 6;
 
 const DISCRIMINATOR: [u8; 8] = *b"WRLDVIEW";
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
+/// Spare bytes at the end of the account, so a later field needs no realloc.
+const RESERVED_LEN: usize = 64;
 
 #[derive(BorshSerialize, BorshDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Leg {
@@ -85,6 +97,7 @@ pub struct Worldview {
     pub leg_count: u8,
     /// The first `leg_count` slots are the legs; the rest are `Leg::EMPTY`.
     legs: [Leg; MAX_LEGS],
+    reserved: [u8; RESERVED_LEN],
 }
 
 impl Worldview {
@@ -103,7 +116,8 @@ impl Worldview {
         + 8
         + 8
         + 1
-        + MAX_LEGS * (4 + 32 + 32 + 2 + 1);
+        + MAX_LEGS * (4 + 32 + 32 + 2 + 1)
+        + RESERVED_LEN;
 
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -145,6 +159,7 @@ impl Worldview {
             last_rebalanced_at: 0,
             leg_count: legs.len() as u8,
             legs: slots,
+            reserved: [0; RESERVED_LEN],
         }
     }
 

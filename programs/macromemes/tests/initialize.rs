@@ -156,9 +156,15 @@ fn rejects_invalid_config() {
     p.leverage_bps = 0;
     cases.push((p, MacroMemesError::InvalidLeverage));
 
+    for slippage in [24, 501] {
+        let mut p = params(SYMBOL, admin, good);
+        p.max_slippage_bps = slippage; // under the floor, or over the ceiling
+        cases.push((p, MacroMemesError::InvalidSlippage));
+    }
+
     let mut p = params(SYMBOL, admin, good);
-    p.max_slippage_bps = 501;
-    cases.push((p, MacroMemesError::InvalidSlippage));
+    p.min_mint = macromemes::state::MAX_MIN_MINT + 1;
+    cases.push((p, MacroMemesError::InvalidAmount));
 
     for symbol in ["hawk", "", "SEVENTEENCHARSXXX", "HA WK"] {
         cases.push((params(symbol, admin, good), MacroMemesError::InvalidSymbol));
@@ -255,7 +261,7 @@ fn only_the_upgrade_authority_can_initialize() {
 
     // A fake ProgramData account is rejected too.
     let mut ix = initialize_ix(&context, stranger, params(SYMBOL, stranger, legs));
-    ix.accounts[10].pubkey = worldview_key("FAKE");
+    ix.accounts[11].pubkey = worldview_key("FAKE");
     assert_eq!(
         expect_custom_error(&mut context, vec![ix], "stranger"),
         MacroMemesError::InvalidAccount as u32

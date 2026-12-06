@@ -1,5 +1,6 @@
 //! Golden byte vectors for the instruction parameters. The web client's codecs
 //! (`web/src/lib/program/codecs.test.ts`) must produce the same bytes.
+use macromemes::instructions::create_metadata::CreateMetadataParams;
 use macromemes::instructions::initialize::InitializeParams;
 use macromemes::instructions::mint::MintParams;
 use macromemes::instructions::redeem::RedeemParams;
@@ -14,6 +15,8 @@ pub const INITIALIZE: &str = "040000004841574b0303030303030303030303030303030303
 pub const MINT: &str = "80f0fa020000000040aeeb02000000000101";
 pub const REDEEM: &str = "070000000000000008000000000000000102";
 pub const UPDATE_CONFIG: &str = "010100000109000000000000000000";
+pub const CREATE_METADATA: &str =
+    "040000004841574b040000004841574b1600000068747470733a2f2f782e696f2f4841574b2e6a736f6e";
 
 #[test]
 fn golden_vectors() {
@@ -55,4 +58,10 @@ fn golden_vectors() {
     assert_eq!(hex(borsh::to_vec(&mint).unwrap()), MINT);
     assert_eq!(hex(borsh::to_vec(&redeem).unwrap()), REDEEM);
     assert_eq!(hex(borsh::to_vec(&update).unwrap()), UPDATE_CONFIG);
+    let metadata = CreateMetadataParams {
+        name: "HAWK".into(),
+        symbol: "HAWK".into(),
+        uri: "https://x.io/HAWK.json".into(),
+    };
+    assert_eq!(hex(borsh::to_vec(&metadata).unwrap()), CREATE_METADATA);
 }

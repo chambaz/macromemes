@@ -136,9 +136,7 @@ fn everyone_exits(world: &mut World) {
     );
     let rest = world.bob_shares;
     world.redeem(false, rest).expect("the last holder redeems");
-    let end = world.nav();
-    assert_eq!(end.supply, 0);
-    assert!(end.equity.abs() < 10_000, "left behind: {}", end.equity);
+    assert_only_dead_shares_left(&world.nav(), per_share(&after));
 }
 
 #[test]

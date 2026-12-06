@@ -5,6 +5,9 @@
  */
 import {
   AccountRole,
+  getAddressEncoder,
+  getProgramDerivedAddress,
+  getUtf8Encoder,
   type AccountMeta,
   type AccountSignerMeta,
   type Address,
@@ -14,6 +17,7 @@ import {
 } from "@solana/kit"
 import { associatedTokenAddress, programDataAddress, shareMintAddress, traderAddress, worldviewAddress } from "./addresses"
 import {
+  createMetadataParamsCodec,
   initializeParamsCodec,
   indexParamsCodec,
   mintParamsCodec,
@@ -34,6 +38,7 @@ import {
   PROGRAM_ID,
   SYSTEM_PROGRAM_ID,
   TAG,
+  TOKEN_METADATA_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   USDC_MINT,
 } from "./constants"
@@ -65,6 +70,8 @@ export type WorldviewAccounts = {
   shareMint: Address
   vaultUsdc: Address
   vaultCollateral: Address
+  /** The worldview's own share account, where the first mint locks the dead shares. */
+  deadShares: Address
   cross: Address
   /** One trader account per isolated leg, in leg order. */
   isolated: Address[]
@@ -79,6 +86,7 @@ export async function worldviewAccounts(symbol: string, legs: Leg[], exchange: E
     shareMint: await shareMintAddress(worldview),
     vaultUsdc: await associatedTokenAddress(worldview, USDC_MINT),
     vaultCollateral: await associatedTokenAddress(worldview, exchange.collateralMint),
+    deadShares: await associatedTokenAddress(worldview, await shareMintAddress(worldview)),
     cross: await traderAddress(worldview, CROSS_SUBACCOUNT),
     isolated: await Promise.all(
       legs.filter((leg) => leg.subaccount !== CROSS_SUBACCOUNT).map((leg) => traderAddress(worldview, leg.subaccount)),
@@ -128,6 +136,7 @@ export async function initializeInstruction(
     readonly(exchange.collateralMint),
     writable(accounts.vaultUsdc),
     writable(accounts.vaultCollateral),
+    writable(accounts.deadShares),
     readonly(SYSTEM_PROGRAM_ID),
     readonly(TOKEN_PROGRAM_ID),
     readonly(ASSOCIATED_TOKEN_PROGRAM_ID),
@@ -174,6 +183,7 @@ export function mintInstruction(
     writable(userShares),
     writable(accounts.vaultUsdc),
     writable(accounts.vaultCollateral),
+    writable(accounts.deadShares),
     ...venueAccounts(exchange, accounts),
   ])
 }
@@ -243,8 +253,34 @@ export function lookupTableAddresses(exchange: Exchange, accounts: WorldviewAcco
     accounts.shareMint,
     accounts.vaultUsdc,
     accounts.vaultCollateral,
+    accounts.deadShares,
     exchange.withdrawQueue,
     ...venueAccounts(exchange, accounts).map((meta) => meta.address),
   ]
   return [...new Set(all)]
+}
+
+/** The share mint's Metaplex metadata account. */
+export async function metadataAddress(shareMint: Address) {
+  const [address] = await getProgramDerivedAddress({
+    programAddress: TOKEN_METADATA_PROGRAM_ID,
+    seeds: [getUtf8Encoder().encode("metadata"), getAddressEncoder().encode(TOKEN_METADATA_PROGRAM_ID), getAddressEncoder().encode(shareMint)],
+  })
+  return address
+}
+
+/** Gives the share mint a name, symbol and image in wallets; the admin becomes its update authority. */
+export async function createMetadataInstruction(
+  admin: TransactionSigner,
+  accounts: WorldviewAccounts,
+  params: { name: string; symbol: string; uri: string },
+): Promise<Instruction> {
+  return instruction(TAG.createMetadata, createMetadataParamsCodec, params, [
+    signer(admin, true),
+    readonly(accounts.worldview),
+    readonly(accounts.shareMint),
+    writable(await metadataAddress(accounts.shareMint)),
+    readonly(TOKEN_METADATA_PROGRAM_ID),
+    readonly(SYSTEM_PROGRAM_ID),
+  ])
 }

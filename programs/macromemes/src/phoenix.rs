@@ -87,7 +87,10 @@ impl<'a> Hawkeye<'a> {
         if self.program.key() != &HAWKEYE_PROGRAM_ID || self.phoenix_program.key() != &PHOENIX_PROGRAM_ID {
             return Err(MacroMemesError::InvalidProgram.into());
         }
-        if self.global_config.key() != &GLOBAL_CONFIG {
+        // view_nav trusts Hawkeye's reads with no Phoenix call after them, so check the asset map
+        // here rather than rely on Phoenix rejecting a fake one later in the transaction.
+        if self.global_config.key() != &GLOBAL_CONFIG || !self.perp_asset_map.is_owned_by(&PHOENIX_PROGRAM_ID)
+        {
             return Err(MacroMemesError::InvalidAccount.into());
         }
         Ok(())

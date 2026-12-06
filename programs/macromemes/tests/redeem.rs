@@ -33,6 +33,10 @@ fn mint(context: &mut SdkLocalnetContext, user: &Minter, usdc_in: u64) -> u64 {
     token_balance(context, &shares) - before
 }
 
+fn per_share(nav: &macromemes::instructions::view_nav::NavView) -> f64 {
+    nav.equity as f64 / nav.supply as f64
+}
+
 /// Redeems and returns the USDC the user received.
 fn redeem(context: &mut SdkLocalnetContext, user: &Minter, shares: u64) -> u64 {
     pass_deposit_cooldown(context);
@@ -49,23 +53,13 @@ fn sole_holder_redeems_everything() {
     worldview(&mut context, false);
     let user = minter(&mut context, "taker0", SYMBOL, 1_000 * USDC);
     let shares = mint(&mut context, &user, 100 * USDC);
+    let before = view_nav(&mut context, SYMBOL);
 
     let received = redeem(&mut context, &user, shares);
 
     // A round trip costs two crossings of the fixture's ~0.5% spread on 2x notional, plus fees.
-    assert!(received > 97 * USDC && received < shares, "received {received}");
-    let nav = view_nav(&mut context, SYMBOL);
-    assert_eq!(nav.supply, 0);
-    assert!(
-        nav.legs.iter().all(|leg| leg.base_lots == 0),
-        "positions closed: {:?}",
-        nav.legs
-    );
-    assert!(
-        nav.equity.abs() < 10_000,
-        "no more than a cent left behind: {}",
-        nav.equity
-    );
+    assert!(received > 96 * USDC && received < shares, "received {received}");
+    assert_only_dead_shares_left(&view_nav(&mut context, SYMBOL), per_share(&before));
     assert_eq!(token_balance(&context, &ata(&user.pubkey, &mint_key(SYMBOL))), 0);
 }
 
@@ -83,7 +77,6 @@ fn partial_redeem_leaves_other_holders_whole() {
     let after = view_nav(&mut context, SYMBOL);
 
     // NAV per share is unchanged for those who stay: Alice paid her own closing costs and fees.
-    let per_share = |nav: &macromemes::instructions::view_nav::NavView| nav.equity as f64 / nav.supply as f64;
     assert!(
         (per_share(&after) - per_share(&before)).abs() / per_share(&before) < 0.000_1,
         "NAV per share {} -> {}",
@@ -107,14 +100,11 @@ fn isolated_leg_redeems_partially_and_fully() {
 
     let first = redeem(&mut context, &user, shares / 2);
     assert!(first > 48 * USDC, "half redeem received {first}");
+    let before = view_nav(&mut context, SYMBOL);
     let rest = token_balance(&context, &ata(&user.pubkey, &mint_key(SYMBOL)));
     let second = redeem(&mut context, &user, rest);
     assert!(second > 48 * USDC, "final redeem received {second}");
-
-    let nav = view_nav(&mut context, SYMBOL);
-    assert_eq!(nav.supply, 0);
-    assert!(nav.legs.iter().all(|leg| leg.base_lots == 0));
-    assert!(nav.equity.abs() < 10_000, "left behind: {}", nav.equity);
+    assert_only_dead_shares_left(&view_nav(&mut context, SYMBOL), per_share(&before));
 }
 
 #[test]
@@ -125,7 +115,8 @@ fn rejects_bad_amounts_and_enforces_min_usdc_out() {
     let shares = mint(&mut context, &user, 100 * USDC);
 
     pass_deposit_cooldown(&mut context);
-    for bad in [0, shares + 1] {
+    let supply = shares + macromemes::state::DEAD_SHARES;
+    for bad in [0, supply + 1] {
         let ix = redeem_ix(&context, SYMBOL, &user, bad, 1);
         assert_eq!(
             expect_custom_error(&mut context, with_compute_budget(ix), &user.name),

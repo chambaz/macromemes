@@ -40,14 +40,16 @@ describe("mint instruction", () => {
     const user = createNoopSigner(key(20))
     const ix = mintInstruction(exchange, accounts, user, key(21), key(22), 1n, 1n)
     const addresses = ix.accounts!.map((meta) => meta.address)
-    // 7 own accounts, 13 venue accounts, 2 isolated traders, 3 legs × 2, 1 + 1 index accounts.
-    expect(addresses).toHaveLength(7 + 13 + 2 + 6 + 2)
+    // 8 own accounts (the last is the dead-shares account), 13 venue accounts, 2 isolated
+    // traders, 3 legs × 2, 1 + 1 index accounts.
+    expect(addresses).toHaveLength(8 + 13 + 2 + 6 + 2)
     expect(ix.accounts![0].role).toBe(AccountRole.WRITABLE_SIGNER)
     const at = (address: Address) => addresses.indexOf(address)
-    expect(at(accounts.cross)).toBe(19)
-    expect(addresses.slice(20, 22)).toEqual(accounts.isolated)
-    expect(addresses.slice(22, 28)).toEqual([key(10), key(11), key(12), key(13), key(14), key(15)])
-    expect(addresses.slice(28)).toEqual([key(3), key(4)])
+    expect(at(accounts.deadShares)).toBe(7)
+    expect(at(accounts.cross)).toBe(20)
+    expect(addresses.slice(21, 23)).toEqual(accounts.isolated)
+    expect(addresses.slice(23, 29)).toEqual([key(10), key(11), key(12), key(13), key(14), key(15)])
+    expect(addresses.slice(29)).toEqual([key(3), key(4)])
   })
 
   it("puts every shared account in the lookup table, but none of the user's", async () => {
@@ -55,6 +57,7 @@ describe("mint instruction", () => {
     const table = lookupTableAddresses(exchange, accounts)
     expect(table).toContain(accounts.worldview)
     expect(table).toContain(exchange.withdrawQueue)
+    expect(table).toContain(accounts.deadShares)
     expect(table).not.toContain(key(20))
     expect(new Set(table).size).toBe(table.length)
   })

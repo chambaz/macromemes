@@ -54,8 +54,10 @@ export type Leg = { market: MarketSymbol; weight: number }
 export type Tone = "a" | "b"
 
 export type Worldview = {
-  /** URL slug and share-token ticker. */
+  /** URL slug, and the program's seed for the worldview. */
   symbol: string
+  /** Ticker in wallets: the symbol, or a shorter one where it exceeds Metaplex's 10 characters. */
+  ticker: string
   name: string
   thesis: string
   /** What the token tracks, completing "Tracks …". */
@@ -63,22 +65,29 @@ export type Worldview = {
   tone: Tone
   rival: string
   legs: Leg[]
+  /**
+   * Smallest mint, in USDC. Each leg's order rounds down to whole lots, so this is set per pair
+   * high enough that every leg lands within about 10% of its weight (10 lots of its coarsest leg).
+   */
+  minMint: number
 }
 
 export type Pair = { axis: string; question: string; tokens: [Worldview, Worldview] }
 
-type Side = Omit<Worldview, "rival" | "legs" | "tone">
+type Side = Omit<Worldview, "rival" | "legs" | "tone" | "minMint" | "ticker"> & { ticker?: string }
 
-function rivals(axis: string, question: string, first: Side & { legs: Leg[] }, second: Side): Pair {
+function rivals(axis: string, question: string, minMint: number, first: Side & { legs: Leg[] }, second: Side): Pair {
   return {
     axis,
     question,
     tokens: [
-      { ...first, tone: "a", rival: second.symbol },
+      { ...first, ticker: first.ticker ?? first.symbol, tone: "a", rival: second.symbol, minMint },
       {
         ...second,
+        ticker: second.ticker ?? second.symbol,
         tone: "b",
         rival: first.symbol,
+        minMint,
         legs: first.legs.map((leg) => ({ ...leg, weight: -leg.weight })),
       },
     ],
@@ -90,6 +99,7 @@ export const PAIRS: Pair[] = [
   rivals(
     "Debasement",
     "Will the dollar hold its value?",
+    40,
     {
       symbol: "BRRR",
       name: "BRRR",
@@ -112,6 +122,7 @@ export const PAIRS: Pair[] = [
   rivals(
     "Inflation",
     "Will inflation come back down?",
+    80,
     {
       symbol: "STICKY",
       name: "Sticky",
@@ -134,6 +145,7 @@ export const PAIRS: Pair[] = [
   rivals(
     "AI",
     "Is AI a bubble?",
+    50,
     {
       symbol: "BUBBLE",
       name: "Bubble",
@@ -157,8 +169,10 @@ export const PAIRS: Pair[] = [
   rivals(
     "Store of value",
     "What holds value when money doesn't?",
+    60,
     {
       symbol: "DIGITALGOLD",
+      ticker: "DGOLD",
       name: "Digital Gold",
       thesis: "Bitcoin is the new gold.",
       tracks: "Bitcoin beating gold and silver.",
@@ -178,6 +192,7 @@ export const PAIRS: Pair[] = [
   rivals(
     "World order",
     "Does America stay on top?",
+    10,
     {
       symbol: "USA",
       name: "USA",
@@ -193,6 +208,7 @@ export const PAIRS: Pair[] = [
     },
     {
       symbol: "SELLAMERICA",
+      ticker: "SELLUSA",
       name: "Sell America",
       thesis: "The world moves on from America.",
       tracks: "China and the rest of the world beating US stocks and the dollar.",
@@ -201,6 +217,7 @@ export const PAIRS: Pair[] = [
   rivals(
     "Crypto",
     "Does Bitcoin keep winning?",
+    50,
     {
       symbol: "ALTSEASON",
       name: "Altseason",

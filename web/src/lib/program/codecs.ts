@@ -18,6 +18,7 @@ import {
   getU32Codec,
   getU64Codec,
   getU8Codec,
+  getUtf8Codec,
   type Address,
   type Option,
   type ReadonlyUint8Array,
@@ -129,6 +130,15 @@ export const worldviewCodec = getStructCodec([
   ["lastRebalancedAt", getI64Codec()],
   ["legCount", getU8Codec()],
   ["legs", getArrayCodec(legCodec, { size: MAX_LEGS })],
+  ["reserved", fixCodecSize(getBytesCodec(), 64)],
+])
+
+/** `create_metadata` parameters (`create_metadata.rs`): borsh strings, each with a u32 length. */
+const borshString = addCodecSizePrefix(getUtf8Codec(), getU32Codec())
+export const createMetadataParamsCodec = getStructCodec([
+  ["name", borshString],
+  ["symbol", borshString],
+  ["uri", borshString],
 ])
 
 /** `view_nav` return data (`view_nav.rs`). Equity is in USDC atoms. */

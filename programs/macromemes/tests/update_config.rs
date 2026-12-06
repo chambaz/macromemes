@@ -76,7 +76,8 @@ fn only_the_admin_can_update() {
 fn rejects_invalid_slippage() {
     let mut context = setup_hawk();
     let admin = context.signer_pubkey("payer");
-    for bad in [0, 501] {
+    // Under 25 bps, fill-or-kill closes would fail and block redeems.
+    for bad in [0, 24, 501] {
         let ix = update_config_ix(
             SYMBOL,
             admin,
@@ -124,4 +125,24 @@ fn admin_can_hand_over_to_a_new_admin() {
         "pause",
     );
     assert!(stored(&context).paused);
+}
+
+#[test]
+fn rejects_a_minimum_mint_over_the_cap() {
+    // Partial redeems below the minimum mint are refused, so its cap bounds how far the admin
+    // can restrict them.
+    let mut context = setup_hawk();
+    let admin = context.signer_pubkey("payer");
+    let ix = update_config_ix(
+        SYMBOL,
+        admin,
+        UpdateConfigParams {
+            min_mint: Some(macromemes::state::MAX_MIN_MINT + 1),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        expect_custom_error(&mut context, vec![ix], "payer"),
+        MacroMemesError::InvalidAmount as u32
+    );
 }

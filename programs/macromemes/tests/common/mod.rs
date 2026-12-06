@@ -129,14 +129,28 @@ pub fn set_withdrawal_fee(context: &mut SdkLocalnetContext, fee: u64) {
 
 /// Moves a market and has the fixture maker quote around the new price, as real books do.
 pub fn move_price(context: &mut SdkLocalnetContext, market: &str, price_usd: f64) {
-    use phoenix_rise::ix::limit_order::{LimitOrderParams, create_place_limit_order_ix};
-    use phoenix_rise::ix::types::{SelfTradeBehavior, Side};
+    use phoenix_rise::ix::types::Side;
     context.move_market_price_usd(market, price_usd);
+    let mid = context.market(market).price_usd_to_ticks(price_usd, 6);
+    post_limit_orders(
+        context,
+        market,
+        &[(Side::Bid, mid - mid / 500), (Side::Ask, mid + mid / 500)],
+    );
+}
+
+/// The fixture's market maker rests 5,000 lots at each (side, price in ticks).
+pub fn post_limit_orders(
+    context: &mut SdkLocalnetContext,
+    market: &str,
+    orders: &[(phoenix_rise::ix::types::Side, u64)],
+) {
+    use phoenix_rise::ix::limit_order::{LimitOrderParams, create_place_limit_order_ix};
+    use phoenix_rise::ix::types::SelfTradeBehavior;
     let m = context.market(market);
     let maker = context.actor("orderbookTrader");
-    let mid = m.price_usd_to_ticks(price_usd, 6);
     let mut ixs = vec![];
-    for (side, price) in [(Side::Bid, mid - mid / 500), (Side::Ask, mid + mid / 500)] {
+    for &(side, price) in orders {
         let params = LimitOrderParams::builder()
             .trader(parse_pubkey(&maker.pubkey).unwrap())
             .trader_account(parse_pubkey(&maker.trader_account).unwrap())
@@ -179,6 +193,27 @@ pub fn ata(owner: &Pubkey, mint: &Pubkey) -> Pubkey {
         &owner.to_bytes(),
         &mint.to_bytes(),
     ))
+}
+
+/// After every holder has redeemed: only the dead shares are left, and they hold at least their
+/// pro-rata value from before (redeemers pay their own closing costs).
+pub fn assert_only_dead_shares_left(
+    end: &macromemes::instructions::view_nav::NavView,
+    per_share_before: f64,
+) {
+    use macromemes::state::DEAD_SHARES;
+    assert_eq!(end.supply, DEAD_SHARES, "only the dead shares are left");
+    let fair = DEAD_SHARES as f64 * per_share_before;
+    assert!(
+        end.equity as f64 >= fair * 0.999,
+        "dead shares hold {} of a fair {fair}",
+        end.equity
+    );
+}
+
+/// The worldview's own share account, where the first mint locks `DEAD_SHARES`.
+pub fn dead_shares_key(symbol: &str) -> Pubkey {
+    ata(&worldview_key(symbol), &mint_key(symbol))
 }
 
 pub fn vault_usdc_key(context: &SdkLocalnetContext, symbol: &str) -> Pubkey {
@@ -259,6 +294,7 @@ pub fn initialize_ix(
         AccountMeta::new_readonly(context.phoenix_collateral_mint(), false),
         AccountMeta::new(vault_usdc_key(context, &symbol), false),
         AccountMeta::new(vault_collateral_key(context, &symbol), false),
+        AccountMeta::new(dead_shares_key(&symbol), false),
         AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
         AccountMeta::new_readonly(SPL_TOKEN_PROGRAM_ID, false),
         AccountMeta::new_readonly(ASSOCIATED_TOKEN_PROGRAM_ID, false),
@@ -481,6 +517,7 @@ pub fn mint_ix(
         AccountMeta::new(ata(&user.pubkey, &mint_key(symbol)), false),
         AccountMeta::new(vault_usdc_key(context, symbol), false),
         AccountMeta::new(vault_collateral_key(context, symbol), false),
+        AccountMeta::new(dead_shares_key(symbol), false),
     ];
     accounts.extend(venue_metas(context, symbol));
     program_ix(

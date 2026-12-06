@@ -1,3 +1,4 @@
+pub mod create_metadata;
 pub mod initialize;
 pub mod mint;
 pub mod rebalance;

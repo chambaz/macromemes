@@ -1,6 +1,6 @@
 import { getAddressDecoder, none, some } from "@solana/kit"
 import { describe, expect, it } from "vitest"
-import { initializeParamsCodec, mintParamsCodec, redeemParamsCodec, updateConfigParamsCodec } from "./codecs"
+import { createMetadataParamsCodec, initializeParamsCodec, mintParamsCodec, redeemParamsCodec, updateConfigParamsCodec } from "./codecs"
 
 // The same vectors are asserted against the Rust structs in programs/macromemes/tests/golden.rs.
 const GOLDEN = {
@@ -9,6 +9,7 @@ const GOLDEN = {
   mint: "80f0fa020000000040aeeb02000000000101",
   redeem: "070000000000000008000000000000000102",
   updateConfig: "010100000109000000000000000000",
+  createMetadata: "040000004841574b040000004841574b1600000068747470733a2f2f782e696f2f4841574b2e6a736f6e",
 }
 
 const hex = (bytes: ArrayLike<number>) => Buffer.from(Uint8Array.from(bytes)).toString("hex")
@@ -56,5 +57,8 @@ describe("program codecs match the Rust structs", () => {
         }),
       ),
     ).toBe(GOLDEN.updateConfig)
+    expect(hex(createMetadataParamsCodec.encode({ name: "HAWK", symbol: "HAWK", uri: "https://x.io/HAWK.json" }))).toBe(
+      GOLDEN.createMetadata,
+    )
   })
 })

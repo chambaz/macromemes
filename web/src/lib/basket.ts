@@ -2,7 +2,7 @@ import type { FundingMap, MarketStatsMap } from "@/lib/phoenix"
 import { LEVERAGE, type Leg, type MarketSymbol } from "@/lib/worldviews"
 
 /** Launch parameters each worldview is initialized with (USDC, and fractions). */
-export const LAUNCH = { minMint: 10, depositCap: 5_000, maxSlippage: 0.01 } as const
+export const LAUNCH = { depositCap: 5_000, maxSlippage: 0.01 } as const
 
 function statsFor(legs: Leg[], stats: MarketStatsMap | undefined) {
   if (!stats) return undefined

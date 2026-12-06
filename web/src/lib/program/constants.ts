@@ -16,10 +16,15 @@ export const SYSTEM_PROGRAM_ID = address("11111111111111111111111111111111")
 export const UPGRADEABLE_LOADER_ID = address("BPFLoaderUpgradeab1e11111111111111111111111")
 
 /** First byte of each instruction's data (see `programs/macromemes/src/lib.rs`). */
-export const TAG = { initialize: 0, viewNav: 1, mint: 2, redeem: 3, rebalance: 4, updateConfig: 5 } as const
+export const TAG = { initialize: 0, viewNav: 1, mint: 2, redeem: 3, rebalance: 4, updateConfig: 5, createMetadata: 6 } as const
+
+/** Metaplex Token Metadata, which gives the share mints a name and image in wallets. */
+export const TOKEN_METADATA_PROGRAM_ID = address("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s")
 
 /** Subaccount of the cross-margin trader account; isolated legs use 1 to 4. */
 export const CROSS_SUBACCOUNT = 0
 export const BPS = 10_000
 /** USDC and shares both have 6 decimals; a Phoenix quote lot is one USDC atom. */
 export const ATOMS_PER_USDC = 1_000_000
+/** Shares the first mint locks in the worldview's own share account (`DEAD_SHARES` in state.rs). */
+export const DEAD_SHARES = 1_000_000n

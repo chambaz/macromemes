@@ -2,7 +2,7 @@ mod common;
 
 use common::*;
 use macromemes::error::MacroMemesError;
-use macromemes::state::CROSS_SUBACCOUNT;
+use macromemes::state::{CROSS_SUBACCOUNT, DEAD_SHARES};
 use phoenix_rise_litesvm_test::parse_pubkey;
 
 const SYMBOL: &str = "HAWK";
@@ -44,16 +44,19 @@ fn first_mint_opens_both_legs_and_prices_shares_at_one_dollar() {
     assert_eq!(usdc_before - token_balance(&context, &user.usdc), 100 * USDC);
     // The minter pays their own fills: the fixture's best bids sit 0.5% (BTC) and 0.43% (ETH)
     // below the mark, plus a 0.035% taker fee, on 2x notional.
+    // The first mint also locks DEAD_SHARES in the worldview's own account.
     let cost = 2.0 * (0.8 * 0.005 + 0.2 * (15.0 / 3_500.0) + 0.000_35);
-    let expected = 100.0 * USDC as f64 * (1.0 - cost);
+    let expected = 100.0 * USDC as f64 * (1.0 - cost) - DEAD_SHARES as f64;
     assert!(
         (shares as f64 - expected).abs() / expected < 0.000_5,
         "shares {shares}, expected {expected}"
     );
+    assert_eq!(token_balance(&context, &dead_shares_key(SYMBOL)), DEAD_SHARES);
     let nav = view_nav(&mut context, SYMBOL);
-    assert_eq!(nav.supply, shares);
+    assert_eq!(nav.supply, shares + DEAD_SHARES);
     assert_eq!(
-        nav.equity as u64, shares,
+        nav.equity as u64,
+        shares + DEAD_SHARES,
         "first mint: one share per quote lot of equity"
     );
     // Both legs short, BTC about 4x ETH in notional, gross about 2x equity.
@@ -80,14 +83,14 @@ fn second_mint_is_pro_rata() {
     let first = minter(&mut context, "taker0", SYMBOL, 1_000 * USDC);
     let second = minter(&mut context, "taker1", SYMBOL, 1_000 * USDC);
 
-    let shares_1 = mint(&mut context, &first, 100 * USDC);
+    mint(&mut context, &first, 100 * USDC);
     let nav_1 = view_nav(&mut context, SYMBOL);
     let shares_2 = mint(&mut context, &second, 50 * USDC);
     let nav_2 = view_nav(&mut context, SYMBOL);
 
     // The second minter's shares match the equity they added, at the same price per share.
     let added = (nav_2.equity - nav_1.equity) as f64;
-    let expected = shares_1 as f64 * added / nav_1.equity as f64;
+    let expected = nav_1.supply as f64 * added / nav_1.equity as f64;
     assert!(
         (shares_2 as f64 - expected).abs() / expected < 0.002,
         "shares {shares_2} expected {expected}"
@@ -106,7 +109,7 @@ fn isolated_leg_holds_its_position_and_collateral() {
     let shares = mint(&mut context, &user, 100 * USDC);
 
     let nav = view_nav(&mut context, SYMBOL);
-    assert_eq!(nav.equity as u64, shares);
+    assert_eq!(nav.equity as u64, shares + DEAD_SHARES);
     assert!(nav.legs[0].base_lots < 0 && nav.legs[1].base_lots < 0);
 }
 
