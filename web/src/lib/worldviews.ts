@@ -17,8 +17,6 @@ export type MarketSymbol =
   | "QQQ"
   | "BABA"
   | "BTC"
-  | "ETH"
-  | "SOL"
 
 export type Market = {
   name: string
@@ -43,8 +41,6 @@ export const MARKETS: Record<MarketSymbol, Market> = {
   QQQ: { name: "Nasdaq 100 (QQQ)", reference: "QQQ" },
   BABA: { name: "Alibaba", reference: "BABA" },
   BTC: { name: "Bitcoin", reference: "BTC-USD" },
-  ETH: { name: "Ether", reference: "ETH-USD" },
-  SOL: { name: "Solana", reference: "SOL-USD" },
 }
 
 /** A basket leg: a signed share of the basket. Positive is long, negative is short. */
@@ -224,30 +220,6 @@ export const PAIRS: Pair[] = [
       emoji: "🌍",
       thesis: "The world moves on from America.",
       tracks: "China and the rest of the world beating US stocks and the dollar.",
-    },
-  ),
-  rivals(
-    "Crypto",
-    "Does Bitcoin keep winning?",
-    50,
-    {
-      symbol: "ALTSEASON",
-      name: "Altseason",
-      emoji: "🚀",
-      thesis: "The rest of crypto catches up.",
-      tracks: "Solana and Ether beating Bitcoin.",
-      legs: [
-        { market: "SOL", weight: 0.35 },
-        { market: "ETH", weight: 0.15 },
-        { market: "BTC", weight: -0.5 },
-      ],
-    },
-    {
-      symbol: "BTCMAXI",
-      name: "BTC Maxi",
-      emoji: "👑",
-      thesis: "There is only Bitcoin.",
-      tracks: "Bitcoin beating Solana and Ether.",
     },
   ),
 ]

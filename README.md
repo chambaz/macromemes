@@ -6,7 +6,7 @@ Each MacroMemes token is an SPL token backed by a fixed basket of [Phoenix](http
 
 ## Worldviews
 
-Six rival pairs, one per macro axis. The two tokens in a pair hold exactly opposite baskets. Pick a side: a token gains when the world moves toward its view more than the market already expects, and its rival loses.
+Five rival pairs, one per macro axis. The two tokens in a pair hold exactly opposite baskets. Pick a side: a token gains when the world moves toward its view more than the market already expects, and its rival loses.
 
 | Axis | Token | Thesis | Basket (2x) |
 |---|---|---|---|
@@ -20,8 +20,6 @@ Six rival pairs, one per macro axis. The two tokens in a pair hold exactly oppos
 | Store of value | BOOMER ROCK | Gold has been money for 5,000 years | Long gold 35%, silver 15%; short Bitcoin 50% |
 | World order | USA | America stays on top | Long S&P 500 40%, long USD 30% (vs EUR, GBP, JPY); short Alibaba 30% |
 | World order | SELL AMERICA | The world moves on from America | Short S&P 500 40%, short USD 30% (vs EUR, GBP, JPY); long Alibaba 30% |
-| Crypto | ALTSEASON | The rest of crypto catches up | Long Solana 35%, Ether 15%; short Bitcoin 50% |
-| Crypto | BTC MAXI | There is only Bitcoin | Long Bitcoin 50%; short Solana 35%, Ether 15% |
 
 The Debasement and Inflation baskets were tested against the market signal for their thesis (real yields and breakeven inflation); legs that failed, or that cost too much in funding, were dropped. Every pair was checked for overlap with the others, so each is a different bet. Gold alone is not an inflation hedge, and BTC failed every test.
 

@@ -12,7 +12,7 @@ export default async function Home() {
   return (
     <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-20">
       <div className="max-w-3xl">
-        <p className="font-mono text-sm tracking-wide text-muted-foreground uppercase">Six macro bets. Twelve tokens.</p>
+        <p className="font-mono text-sm tracking-wide text-muted-foreground uppercase">Five macro bets. Ten tokens.</p>
         <h1 className="mt-4 font-display text-5xl font-semibold tracking-tight text-balance uppercase sm:text-7xl">
           Pick a side.
         </h1>

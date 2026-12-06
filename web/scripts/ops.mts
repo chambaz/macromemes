@@ -8,6 +8,7 @@
  *   pnpm ops verify <SYMBOL>             check a worldview's stored config, keys, mints and legs, and each leg's
  *                                        market identity as decoded on chain
  *   pnpm ops enable <SYMBOL> [--send]    verify, then open deposits up to the launch cap
+ *   pnpm ops close <SYMBOL> [--send]     close deposits again (cap 0); redeems keep working
  *   pnpm ops metadata <SYMBOL> [--send]  give its share token a name and image in wallets (Metaplex)
  *   pnpm ops table [--send]              create the shared address lookup table, or add missing addresses
  *   pnpm ops mint <SYMBOL> <USDC> [--send]
@@ -313,6 +314,15 @@ async function enable(worldview: Worldview) {
   await run(`enable ${worldview.symbol} (cap ${usd(cap)})`, signer, [ix])
 }
 
+/** Closes deposits (cap 0), as before `enable`. Holders can still redeem. */
+async function close(worldview: Worldview) {
+  const { accounts, initialized } = await context(worldview)
+  if (!initialized) throw new Error(`${worldview.symbol} is not initialized`)
+  const signer = await payer()
+  const ix = updateConfigInstruction(accounts, signer, { paused: none(), admin: none(), keeper: none(), depositCap: some(0n), minMint: none(), maxSlippageBps: none() })
+  await run(`close ${worldview.symbol} (cap 0)`, signer, [ix])
+}
+
 /** Wallets show the share token with this name, ticker and the image in its metadata JSON. */
 async function metadata(worldview: Worldview) {
   const { accounts, initialized } = await context(worldview)
@@ -476,6 +486,7 @@ const commands: Record<string, () => Promise<unknown>> = {
   init: () => init(worldviewArg()),
   verify: () => verify(worldviewArg()),
   enable: () => enable(worldviewArg()),
+  close: () => close(worldviewArg()),
   metadata: () => metadata(worldviewArg()),
   table,
   mint: () => mint(worldviewArg(), Number(args[1])),
