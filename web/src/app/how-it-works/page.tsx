@@ -1,6 +1,8 @@
 import type { Metadata } from "next"
 import { LAUNCH } from "@/lib/basket"
-import { LEVERAGE } from "@/lib/worldviews"
+import { KEEPER_INTERVAL_MINUTES } from "@/lib/config"
+import { BPS, REBALANCE_BAND_BPS } from "@/lib/program/constants"
+import { LEVERAGE, PAIRS } from "@/lib/worldviews"
 
 export const metadata: Metadata = {
   title: "How it works",
@@ -9,6 +11,10 @@ export const metadata: Metadata = {
 
 /** The launch cap in whole dollars, for example "$5,000". */
 const depositCap = `$${LAUNCH.depositCap.toLocaleString("en-US")}`
+const minMints = PAIRS.map((pair) => pair.tokens[0].minMint)
+const band = `${(REBALANCE_BAND_BPS / BPS) * 100}%`
+/** Phoenix's funding rules, the source of its interest charges. */
+const PHOENIX_FUNDING_DOCS = "https://docs.phoenix.trade/phoenix/margin-and-risk/funding-rate"
 
 export default function HowItWorks() {
   return (
@@ -30,7 +36,7 @@ export default function HowItWorks() {
           </p>
           <p>
             If any leg would fill more than {LAUNCH.maxSlippage * 100}% from the market price, the trade is cancelled and
-            you keep your USDC. Phoenix trades in whole lots, so each pair has a minimum mint, from $10 to $80, that keeps
+            you keep your USDC. Phoenix trades in whole lots, so each pair has a minimum mint, from ${Math.min(...minMints)} to ${Math.max(...minMints)}, that keeps
             every leg close to its weight. While the program is new, each token takes at most{" "}
             {depositCap}.
           </p>
@@ -55,9 +61,10 @@ export default function HowItWorks() {
 
         <Section title="Leverage">
           <p>
-            Each basket is held at {LEVERAGE}x. When the basket moves 1% in the token&apos;s favor, the token gains about
-            2%; when it moves 1% against, the token loses about 2%. As prices move, the legs drift from their weights. A
-            keeper checks every 15 minutes and trades a leg back once it is more than 10% off.
+            Each basket is held at {LEVERAGE}x. When the basket moves 1% in the token&apos;s favor, the token gains about{" "}
+            {LEVERAGE}%; when it moves 1% against, the token loses about {LEVERAGE}%. As prices move, the legs drift from
+            their weights. A keeper checks every {KEEPER_INTERVAL_MINUTES} minutes and trades a leg back once it is more
+            than {band} off.
           </p>
         </Section>
 
@@ -74,9 +81,12 @@ export default function HowItWorks() {
             the odds.
           </p>
           <p>
-            Part of Phoenix&apos;s funding is an interest charge that longs pay even when neither side is crowded: about
-            5.5% a year on stock and commodity perps, and about 11% on Bitcoin. FX perps have none. This part does not
-            flip.
+            Part of Phoenix&apos;s funding is an interest charge that longs pay even when neither side is crowded. This
+            part does not flip. At{" "}
+            <a href={PHOENIX_FUNDING_DOCS} target="_blank" rel="noreferrer" className="text-foreground underline underline-offset-4 hover:no-underline">
+              Phoenix&apos;s current settings
+            </a>
+            , it is about 11% a year on Bitcoin, 5.5% on stocks and commodities, and 1.4% on Anthropic. FX has none.
           </p>
           <p>
             Each token shows its funding as a weekly average over the last 7 days. Over months, funding can add up to as
@@ -97,9 +107,8 @@ export default function HowItWorks() {
           <ul role="list" className="flex flex-col gap-2">
             <li>24 hours and 7 days: Phoenix&apos;s mark prices, the prices the token&apos;s value is calculated from.</li>
             <li>
-              30 days: daily closes of the reference prices the perps track. Phoenix&apos;s markets are too new to have 30
-              days of their own history.
-            </li>
+              30 days: daily closes of the reference prices the perps track, so every leg has the full 30 days, even
+              one that Phoenix listed recently.</li>
             <li>Funding: Phoenix&apos;s hourly funding over the last 7 days.</li>
             <li>All moves are at {LEVERAGE}x and before funding and fees.</li>
           </ul>

@@ -26,5 +26,7 @@ export const CROSS_SUBACCOUNT = 0
 export const BPS = 10_000
 /** USDC and shares both have 6 decimals; a Phoenix quote lot is one USDC atom. */
 export const ATOMS_PER_USDC = 1_000_000
+/** How far a leg may drift from its weight before rebalance trades it back (`REBALANCE_BAND_BPS` in rebalance.rs). */
+export const REBALANCE_BAND_BPS = 1_000
 /** Shares the first mint locks in the worldview's own share account (`DEAD_SHARES` in state.rs). */
 export const DEAD_SHARES = 1_000_000n
