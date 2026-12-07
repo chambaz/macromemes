@@ -13,7 +13,7 @@ import { useMarketStats } from "@/hooks/use-market-stats"
 import { atomsToNumber, atomsToText, minimumAmount, parseAmount } from "@/lib/amount"
 import { LAUNCH, quoteMint, quoteRedeem, type Order } from "@/lib/basket"
 import { PROGRAM_LIVE } from "@/lib/config"
-import { formatAmount, formatUsd, shortAddress } from "@/lib/format"
+import { formatAmount, formatPercent, formatUsd, shortAddress } from "@/lib/format"
 import { browserRpc } from "@/lib/program/browser-rpc"
 import { prepareMint, prepareRedeem, sendTrade, TradeFailedError, WalletRejectedError, type PreparedTrade } from "@/lib/program/trade"
 import { SimulationError } from "@/lib/program/transaction"
@@ -172,7 +172,7 @@ export function TradePanel({
               problem ??
               (live
                 ? "Connect a wallet to trade."
-                : `One share is worth ${formatUsd(1)} at launch. Orders fail rather than fill more than ${LAUNCH.maxSlippage * 100}% from the mark.`)}
+                : `One share is worth ${formatUsd(1)} at launch.`)}
           </p>
         </>
       )}
@@ -331,8 +331,8 @@ function LiveTrade({
         {message ??
           problem ??
           (reviewed
-            ? `Checked on mainnet just now. If prices move and you would get less than the minimum, the trade is cancelled and you keep your ${kept}.`
-            : `Review checks the trade on mainnet before you sign. Each order fills within ${LAUNCH.maxSlippage * 100}% of the market price, or the trade is cancelled.`)}
+            ? `If the price moves past ${formatPercent(LAUNCH.maxSlippage, 0)}, the trade is cancelled and you keep your ${kept}.`
+            : "Review checks the trade on mainnet before you sign.")}
       </p>
     </>
   )
@@ -371,11 +371,16 @@ function Estimate({ orders, fees, receive }: { orders: Order[]; fees: number; re
         <dd className="font-mono tabular-nums">{formatUsd(fees)}</dd>
       </div>
       {receive && (
-        <div className="flex justify-between gap-4 pt-2">
+        <div className="flex justify-between gap-4 py-2">
           <dt className="text-muted-foreground">Estimated</dt>
           <dd className="font-mono tabular-nums">{receive}</dd>
         </div>
       )}
+      {/* Set on chain for every worldview: each order fails rather than fill further from the mark. */}
+      <div className="flex justify-between gap-4 pt-2">
+        <dt className="text-muted-foreground">Max slippage</dt>
+        <dd className="font-mono tabular-nums">{formatPercent(LAUNCH.maxSlippage, 0)}</dd>
+      </div>
     </dl>
   )
 }
