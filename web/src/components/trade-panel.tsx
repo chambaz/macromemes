@@ -4,6 +4,7 @@ import { useWalletAccountTransactionSendingSigner } from "@solana/react"
 import type { UiWalletAccount } from "@wallet-standard/react"
 import { useState } from "react"
 import { toast } from "sonner"
+import { refreshAfterTrade } from "@/app/actions"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -276,6 +277,8 @@ function LiveTrade({
       if (outcome.status === "confirmed") {
         const done = mode === "mint" ? `Minted about ${estimate(current.trade.out)}` : `Redeemed for about ${estimate(current.trade.out)}`
         toast.success(done, { id: outcome.signature, action: viewTransaction(outcome.signature), duration: 10_000 })
+        // Show the trade in TVL, the share price and the money split now, not at the next cache refresh.
+        refreshAfterTrade(outcome.signature).catch((error: unknown) => console.error("Refresh after trade failed:", error))
       } else {
         statusUnknown(outcome.signature)
       }

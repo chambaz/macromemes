@@ -1,5 +1,5 @@
 import { address, createNoopSigner, createSolanaRpc, getBase64Encoder, mainnet } from "@solana/kit"
-import { cacheLife } from "next/cache"
+import { cacheLife, cacheTag } from "next/cache"
 import { worldviewAddress } from "@/lib/program/addresses"
 import { decodeWorldview, navCodec } from "@/lib/program/codecs"
 import { ATOMS_PER_USDC, DEAD_SHARES, PROGRAM_ID } from "@/lib/program/constants"
@@ -28,6 +28,9 @@ export type WorldviewOnchain = {
 
 type Rpc = ReturnType<typeof createSolanaRpc>
 
+/** The cache tag of the on-chain read: a confirmed trade expires it (`refreshAfterTrade`). */
+export const ONCHAIN_TAG = "onchain"
+
 /** The dead shares, in shares (they have USDC's 6 decimals). */
 const DEAD_SHARE_COUNT = Number(DEAD_SHARES) / ATOMS_PER_USDC
 
@@ -50,6 +53,7 @@ async function viewNav(rpc: Rpc, exchange: Exchange, accounts: WorldviewAccounts
 async function getOnchain(): Promise<Record<string, WorldviewOnchain>> {
   "use cache"
   cacheLife({ stale: 60, revalidate: 120, expire: 3600 })
+  cacheTag(ONCHAIN_TAG)
   // `||`: an unset variable can arrive as an empty string.
   const rpc = createSolanaRpc(mainnet(process.env.RPC_URL || "https://api.mainnet-beta.solana.com"))
   const addresses = await Promise.all(WORLDVIEWS.map((worldview) => worldviewAddress(worldview.symbol)))
