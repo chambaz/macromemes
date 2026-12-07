@@ -13,6 +13,7 @@ import { fundingPerWeek } from "@/lib/basket"
 import { loadFunding } from "@/lib/funding"
 import { loadHistories, type Histories } from "@/lib/history"
 import { KEEPER_INTERVAL_MINUTES } from "@/lib/config"
+import { formatUsd } from "@/lib/format"
 import { TONE_TEXT } from "@/lib/labels"
 import { loadOnchain, type WorldviewOnchain } from "@/lib/onchain"
 import { BPS, REBALANCE_BAND_BPS } from "@/lib/program/constants"
@@ -71,7 +72,7 @@ export default async function WorldviewPage({ params }: PageProps<"/[symbol]">) 
         </Link>
       </div>
 
-      <dl className="mt-10 grid grid-cols-2 gap-6 border-y border-border py-6 sm:grid-cols-3 lg:grid-cols-5">
+      <dl className="mt-10 grid grid-cols-2 gap-6 border-y border-border py-6 sm:grid-cols-3 lg:grid-cols-6">
         <Stat label="24h">
           <DayMove legs={worldview.legs} />
         </Stat>
@@ -80,6 +81,13 @@ export default async function WorldviewPage({ params }: PageProps<"/[symbol]">) 
         </Stat>
         <Stat label="30 days">
           <Signed value={daily && change(daily.points, 30)} />
+        </Stat>
+        <Stat label="TVL">
+          {live?.tvl === undefined ? (
+            <span className="text-muted-foreground">–</span>
+          ) : (
+            <span className="font-mono tabular-nums">{formatUsd(live.tvl)}</span>
+          )}
         </Stat>
         <Stat label="Perps open interest">
           <MarketActivity legs={worldview.legs} metric="openInterest" />
