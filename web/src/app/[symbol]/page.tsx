@@ -12,8 +12,10 @@ import { TradePanel } from "@/components/trade-panel"
 import { fundingPerWeek } from "@/lib/basket"
 import { loadFunding } from "@/lib/funding"
 import { loadHistories, type Histories } from "@/lib/history"
+import { KEEPER_INTERVAL_MINUTES } from "@/lib/config"
 import { TONE_TEXT } from "@/lib/labels"
 import { loadOnchain, type WorldviewOnchain } from "@/lib/onchain"
+import { BPS, REBALANCE_BAND_BPS } from "@/lib/program/constants"
 import { change, type TokenHistory } from "@/lib/performance"
 import { cn } from "@/lib/utils"
 import { findPair, findWorldview, LEVERAGE, MARKETS, WORLDVIEWS, type Worldview } from "@/lib/worldviews"
@@ -160,12 +162,12 @@ function LateLegs({ worldview, history }: { worldview: Worldview; history?: Toke
   })
 }
 
-/** Favorite or underdog, from the funding the token pays or earns. */
 /** When the keeper last traded the basket back to its weights. */
 function Keeper({ live }: { live?: WorldviewOnchain }) {
   return (
     <p className="mt-4 max-w-prose text-base text-pretty text-muted-foreground sm:text-sm">
-      A keeper checks the basket every 15 minutes and, when a leg drifts more than 10%, trades it back to its weights (when the order book lets it fill).{" "}
+      A keeper checks the basket every {KEEPER_INTERVAL_MINUTES} minutes and, when a leg drifts more than{" "}
+      {(REBALANCE_BAND_BPS / BPS) * 100}%, trades it back to its weights (when the order book lets it fill).{" "}
       {live && (
         <span className="text-foreground">
           {live.lastRebalancedAt ? (

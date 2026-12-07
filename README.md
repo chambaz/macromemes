@@ -87,4 +87,4 @@ pnpm ops nav HAWK
 - **Not audited.** Deposits are capped at $5,000 per token, and the upgrade key is held by the team. It moves to a multisig before caps rise.
 - **Redeems need Phoenix to fill.** If a market is closed or its book is too thin to fill within the slippage limit, try again later.
 - **Funding** can be as large as the move you bet on over months. The tokens suit views held for days or weeks.
-- **Rivals are not exact opposites over time.** Daily moves are opposite, but they compound differently, like every leveraged token.
+- **Rivals are not exact opposites over time.** Over a small move they are opposite, but over weeks the moves compound differently, like every leveraged token.
