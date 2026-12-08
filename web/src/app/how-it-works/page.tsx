@@ -86,7 +86,7 @@ export default function HowItWorks() {
             <a href={PHOENIX_FUNDING_DOCS} target="_blank" rel="noreferrer" className="text-foreground underline underline-offset-4 hover:no-underline">
               Phoenix&apos;s current settings
             </a>
-            , it is about 11% a year on Bitcoin, 5.5% on stocks and commodities, and 1.4% on Anthropic. FX has none.
+            , it is about 11% a year on Bitcoin and 5.5% on stocks and commodities. FX has none.
           </p>
           <p>
             Each token shows its funding as a weekly average over the last 7 days. Over months, funding can add up to as
