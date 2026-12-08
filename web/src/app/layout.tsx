@@ -13,7 +13,7 @@ const monaSans = Mona_Sans({ variable: "--font-mona-sans", subsets: ["latin"], a
 
 export const metadata: Metadata = {
   title: { default: "MacroMemes: pick a side", template: "%s · MacroMemes" },
-  description: "Hold a macro view, long or short, in one token. Each token is a basket of Phoenix perps at 2x.",
+  description: "Perpetual prediction tokens: pick a side on the big macro questions. Each token is a basket of Phoenix perps at 2x.",
 }
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

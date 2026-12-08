@@ -1,5 +1,7 @@
 # MacroMemes
 
+**Perpetual prediction tokens.** Pick a side on a big macro question, like a prediction market, but nothing resolves: each token is a basket of Phoenix perps, so it tracks the view for as long as you hold it.
+
 Hold any macro view, long or short, in one token. No perp account, no margin, no liquidations to manage.
 
 Each MacroMemes token is an SPL token backed by a fixed basket of [Phoenix](https://phoenix.trade) perp positions, held by a Solana program at 2x. Minting opens your share of the positions on Phoenix's order book in the same transaction; redeeming closes it and returns USDC.
