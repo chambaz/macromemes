@@ -29,7 +29,7 @@ The app shows each token's funding as its average a week over the last 7 days. O
 
 ## Live on mainnet
 
-- App: https://web-production-7c5a2f8c.up.railway.app
+- App: https://macromemes.chambaz.tech
 - Program: [`7ti5pmbDufcf9BZh6XNMcEcsBi7asox1GNvX4e5HqaFE`](https://solscan.io/account/7ti5pmbDufcf9BZh6XNMcEcsBi7asox1GNvX4e5HqaFE)
 - Shared address lookup table: [`Cm1tEmcBYyLcRyCifp6vcD9mHfE18E75HYzBGhP4i6cT`](https://solscan.io/account/Cm1tEmcBYyLcRyCifp6vcD9mHfE18E75HYzBGhP4i6cT)
 

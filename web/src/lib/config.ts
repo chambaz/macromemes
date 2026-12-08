@@ -4,8 +4,12 @@
  */
 export const PROGRAM_LIVE = true
 
-/** The site's public address: token metadata and images are served from it. */
-export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://web-production-7c5a2f8c.up.railway.app"
+/**
+ * The site's public address: token metadata and images are served from it. The ten launched tokens'
+ * on-chain metadata points at the Railway address (web-production-7c5a2f8c.up.railway.app), so keep
+ * that address serving too.
+ */
+export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://macromemes.chambaz.tech"
 
 /** How often the keeper runs: the cron of the Railway `keeper` service (every 15 minutes). */
 export const KEEPER_INTERVAL_MINUTES = 15
